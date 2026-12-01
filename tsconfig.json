@@ -12,6 +12,7 @@
   "exclude": [
     "node_modules",
     "dist",
+    "src/**/*.test.ts",
     "prisma.config.ts" // ignora o arquivo do Prisma
   ]
 }

@@ -64,6 +64,18 @@ npm start
 
 O build gera os arquivos JavaScript em `dist/`.
 
+## Testes
+
+Os testes ficam próximos ao código que validam:
+
+```bash
+npm test
+npm run test:coverage
+```
+
+Use `npm run test:watch` during development to keep tests running as files change.
+Unit tests are colocated with the implementation in `src/`.
+
 ## Configuração
 
 | Variável       | Descrição                       | Obrigatória |
