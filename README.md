@@ -149,15 +149,27 @@ Authorization: Bearer <token>
 
 ### Usuários
 
-Todas as rotas abaixo, exceto a criação, exigem autenticação por Bearer token:
+Todas as rotas de usuários, exceto login, exigem autenticação por Bearer token.
 
 | Método | Rota        | Descrição                  |
 | ------ | ----------- | -------------------------- |
-| POST   | `/users`    | Criar usuário              |
-| GET    | `/users`    | Listar usuários            |
-| GET    | `/users/:id`| Buscar usuário por ID      |
-| PUT    | `/users/:id`| Atualizar usuário          |
-| DELETE | `/users/:id`| Excluir usuário            |
+| POST   | `/users`     | Criar usuário               |
+| GET    | `/users`     | Listar usuários             |
+| GET    | `/users/:id` | Buscar usuário por ID       |
+| PUT    | `/users/:id` | Atualizar usuário           |
+| DELETE | `/users/:id` | Excluir usuário             |
+
+Permissões aplicadas no backend:
+
+| Perfil | Listar/consultar | Criar | Editar/excluir |
+| ------ | ---------------- | ----- | -------------- |
+| `SECRETARY` | Sim | `ANALYST`, `ADMINISTRATIVE`, `TECHNICAL_RESPONSIBLE` | Não |
+| `COORDINATOR` | Sim | `ANALYST`, `ADMINISTRATIVE`, `TECHNICAL_RESPONSIBLE` | Não |
+| `ANALYST` | Sim | Não | Não |
+| `ADMINISTRATIVE` | Sim | Qualquer perfil | Sim |
+| `TECHNICAL_RESPONSIBLE` | Não | Não | Não |
+
+Criação e operações protegidas enviam o token no cabeçalho `Authorization: Bearer <token>`. O cadastro exige nome, e-mail e senha; a senha é armazenada com hash.
 
 Exemplo de criação:
 
@@ -166,7 +178,7 @@ Exemplo de criação:
   "name": "Nome do usuário",
   "email": "usuario@email.com",
   "password": "senha",
-  "role": "SECRETARY",
+  "role": "ANALYST",
   "cpf": "000.000.000-00",
   "formacao": "Engenharia Ambiental",
   "numeroRegistro": "000000",
@@ -203,14 +215,14 @@ Já implementado:
 - Senhas armazenadas com hash
 - JWT com validade de 24 horas
 - Middleware de autenticação Bearer
-- Middleware de autorização por perfil
+- Autorização por perfil no CRUD de usuários
 
 Ainda não implementado:
 
 - Licenças, protocolos, tramitações e pareceres
 - Upload e gerenciamento de documentos
 - Validação completa dos payloads
-- Controle de autorização em todas as operações
+- Autorização por perfil para os demais módulos de negócio
 - Testes automatizados
 - Auditoria e logs estruturados
 - Refresh token e revogação de sessão

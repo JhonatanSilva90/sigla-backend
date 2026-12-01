@@ -18,6 +18,19 @@ export class UserController {
         active,
       } = req.body;
 
+      if (
+        typeof name !== "string" ||
+        !name.trim() ||
+        typeof email !== "string" ||
+        !email.trim() ||
+        typeof password !== "string" ||
+        !password.trim()
+      ) {
+        return res
+          .status(400)
+          .json({ error: "Name, email, and password are required" });
+      }
+
       const user = await this.userService.create({
         name,
         email,
