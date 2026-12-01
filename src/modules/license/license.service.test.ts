@@ -1,0 +1,128 @@
+import { Readable } from "node:stream";
+import type { Express } from "express";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { repository } = vi.hoisted(() => ({
+  repository: {
+    createProtocol: vi.fn(),
+    findAllByOwner: vi.fn(),
+    findByIdAndOwner: vi.fn(),
+    findDocumentByIdAndOwner: vi.fn(),
+  },
+}));
+
+vi.mock("./license.repository", () => ({
+  LicenseRepository: class {
+    constructor() {
+      Object.assign(this, repository);
+    }
+  },
+}));
+
+import { LicenseInputError, LicenseNotFoundError } from "./license.errors";
+import { LicenseService } from "./license.service";
+import type { CreateProtocolMetadata } from "./license.types";
+
+const metadata: CreateProtocolMetadata = {
+  activityId: "activity-1",
+  activityName: "Atividade de teste",
+  licenseType: "Licença Prévia",
+  protocolDate: "2026-12-01",
+  description: "Descrição do protocolo",
+  documents: [{ categoryId: "doc-1", name: "Documento obrigatório" }],
+};
+
+function uploadedFile(): Express.Multer.File {
+  return {
+    fieldname: "documents",
+    originalname: "documento.pdf",
+    encoding: "7bit",
+    mimetype: "application/pdf",
+    size: 1024,
+    destination: "/tmp/uploads",
+    filename: "stored-file.pdf",
+    path: "/tmp/uploads/stored-file.pdf",
+    stream: Readable.from([]),
+  };
+}
+
+describe("LicenseService", () => {
+  let service: LicenseService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repository.createProtocol.mockResolvedValue({ id: "license-1" });
+    repository.findAllByOwner.mockResolvedValue([]);
+    repository.findByIdAndOwner.mockResolvedValue({ id: "license-1" });
+    repository.findDocumentByIdAndOwner.mockResolvedValue({
+      id: "document-1",
+    });
+    service = new LicenseService();
+  });
+
+  it("creates a uniquely numbered protocol under the authenticated owner", async () => {
+    const file = uploadedFile();
+
+    await service.createProtocol("owner-1", metadata, [file]);
+
+    expect(repository.createProtocol).toHaveBeenCalledWith(
+      "owner-1",
+      expect.stringMatching(/^SIGLA-2026-[A-F0-9]{16}$/),
+      metadata,
+      [
+        {
+          categoryId: "doc-1",
+          name: "Documento obrigatório",
+          originalName: "documento.pdf",
+          mimeType: "application/pdf",
+          size: 1024,
+          storageKey: "stored-file.pdf",
+        },
+      ],
+    );
+  });
+
+  it("rejects malformed dates and mismatched document metadata", async () => {
+    await expect(
+      service.createProtocol(
+        "owner-1",
+        { ...metadata, protocolDate: "2026-02-30" },
+        [uploadedFile()],
+      ),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+
+    await expect(
+      service.createProtocol("owner-1", metadata, []),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+
+    expect(repository.createProtocol).not.toHaveBeenCalled();
+  });
+
+  it("lists protocols only for the authenticated owner", async () => {
+    await service.listMine("owner-1");
+
+    expect(repository.findAllByOwner).toHaveBeenCalledWith("owner-1");
+  });
+
+  it("reports protocols and documents that do not belong to the requested owner", async () => {
+    repository.findByIdAndOwner.mockResolvedValue(null);
+    repository.findDocumentByIdAndOwner.mockResolvedValue(null);
+
+    await expect(
+      service.findMineById("license-1", "other-owner"),
+    ).rejects.toBeInstanceOf(LicenseNotFoundError);
+    await expect(
+      service.findDocumentMine("license-1", "document-1", "other-owner"),
+    ).rejects.toBeInstanceOf(LicenseNotFoundError);
+
+    expect(repository.findByIdAndOwner).toHaveBeenCalledWith(
+      "license-1",
+      "other-owner",
+    );
+    expect(repository.findDocumentByIdAndOwner).toHaveBeenCalledWith(
+      "license-1",
+      "document-1",
+      "other-owner",
+    );
+  });
+});

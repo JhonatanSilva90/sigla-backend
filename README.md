@@ -1,6 +1,6 @@
 # SIGLA Backend
 
-Backend do **Sistema Integrado de Gestão de Licenças Ambientais (SIGLA)**. A API é responsável pela autenticação e pelo gerenciamento de usuários do sistema.
+Backend do **Sistema Integrado de Gestão de Licenças Ambientais (SIGLA)**. A API é responsável pela autenticação, pelo gerenciamento de usuários e pelo primeiro fluxo persistido de protocolos de licença.
 
 ## Tecnologias
 
@@ -82,6 +82,7 @@ Unit tests are colocated with the implementation in `src/`.
 | -------------- | ------------------------------- | ----------- |
 | `DATABASE_URL` | URL de conexão com PostgreSQL   | Sim         |
 | `PORT`         | Porta HTTP da aplicação         | Não; padrão `3333` |
+| `UPLOADS_DIR`  | Diretório privado para anexos   | Não; padrão `uploads/licenses` |
 
 O segredo usado na assinatura dos JWT possui um valor padrão durante o desenvolvimento. Em produção, configure `JWT_SECRET` com um valor longo, aleatório e diferente em cada ambiente.
 
@@ -94,6 +95,7 @@ src/
 ├── middlewares/        Autenticação e autorização por perfil
 ├── modules/
 │   ├── auth/           Rotas de autenticação
+│   ├── license/        Protocolos e anexos de licenças
 │   └── user/           CRUD e regras de usuário
 ├── prisma/             Cliente Prisma
 ├── routes/             Registro das rotas da API
@@ -201,9 +203,24 @@ Exemplo de criação:
 
 Os campos `cpf`, `formacao`, `numeroRegistro` e `dataValidadeCadastro` são opcionais.
 
+### Protocolos de licença
+
+As rotas abaixo exigem `Authorization: Bearer <token>` e perfil `TECHNICAL_RESPONSIBLE`. O backend define o proprietário pelo token; não aceita um proprietário enviado pelo cliente.
+
+| Método | Rota | Descrição |
+| ------ | ---- | --------- |
+| POST | `/licenses` | Criar protocolo |
+| GET | `/licenses/mine` | Listar os protocolos do usuário autenticado |
+| GET | `/licenses/mine/:id` | Consultar um protocolo próprio |
+| GET | `/licenses/mine/:id/documents/:documentId` | Baixar um anexo próprio |
+
+`POST /licenses` usa `multipart/form-data`: o campo `metadata` contém um JSON com `activityId`, `activityName`, `licenseType`, `protocolDate` (`YYYY-MM-DD`), `description` e `documents` (metadados `categoryId`/`name` na mesma ordem dos arquivos). Cada anexo é enviado em um campo `documents`.
+
+O número do processo é gerado pela API no formato `SIGLA-ANO-código`. São aceitos arquivos PDF, Office, imagens JPG/PNG e TXT, até 10 MB cada e 20 arquivos por protocolo. Os arquivos ficam em `UPLOADS_DIR`, fora do conteúdo estático; o PostgreSQL guarda somente seus metadados e a chave de armazenamento. Em produção, esse diretório precisa ser persistente e protegido; armazenamento de objetos poderá substituir o disco local.
+
 ## Banco de dados
 
-O schema está em `prisma/schema.prisma`. O modelo `User` inclui dados cadastrais, perfil, situação ativa e campos de auditoria.
+O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo e sua relação com o responsável técnico; `LicenseDocument` guarda os metadados dos anexos.
 
 Comandos úteis:
 
@@ -228,14 +245,15 @@ Já implementado:
 - JWT com validade de 24 horas
 - Middleware de autenticação Bearer
 - Autorização por perfil no CRUD de usuários
+- Criação de protocolo de licença com número gerado no backend
+- Listagem e consulta de protocolos limitadas ao responsável técnico proprietário
+- Upload e download protegido de anexos em armazenamento local
 
 Ainda não implementado:
-
-- Licenças, protocolos, tramitações e pareceres
-- Upload e gerenciamento de documentos
+- Edição e exclusão de licenças
+- Tramitações, atribuição de analistas, pareceres e títulos emitidos
 - Validação completa dos payloads
 - Autorização por perfil para os demais módulos de negócio
-- Testes automatizados
 - Auditoria e logs estruturados
 - Refresh token e revogação de sessão
 

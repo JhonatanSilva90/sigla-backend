@@ -1,0 +1,111 @@
+import { randomUUID } from "node:crypto";
+import type { Express } from "express";
+import path from "node:path";
+import { LicenseInputError, LicenseNotFoundError } from "./license.errors";
+import { LicenseRepository } from "./license.repository";
+import type { CreateProtocolMetadata } from "./license.types";
+
+function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+function validateProtocol(
+  metadata: CreateProtocolMetadata,
+  files: Express.Multer.File[],
+): void {
+  if (
+    !metadata.activityId.trim() ||
+    metadata.activityId.length > 100 ||
+    !metadata.activityName.trim() ||
+    metadata.activityName.length > 200 ||
+    !metadata.licenseType.trim() ||
+    metadata.licenseType.length > 100
+  ) {
+    throw new LicenseInputError("Activity and license type are required");
+  }
+
+  if (!isValidDate(metadata.protocolDate)) {
+    throw new LicenseInputError("A valid protocol date is required");
+  }
+
+  if (metadata.description.length > 5000) {
+    throw new LicenseInputError("Description must be no longer than 5000 characters");
+  }
+
+  if (
+    metadata.documents.length !== files.length ||
+    metadata.documents.length > 20 ||
+    metadata.documents.some(
+      (document) =>
+        !document.categoryId.trim() ||
+        document.categoryId.length > 100 ||
+        !document.name.trim() ||
+        document.name.length > 200,
+    )
+  ) {
+    throw new LicenseInputError("Uploaded document metadata is invalid");
+  }
+
+  const categories = metadata.documents.map((document) => document.categoryId);
+  if (new Set(categories).size !== categories.length) {
+    throw new LicenseInputError("Document categories must be unique");
+  }
+}
+
+export class LicenseService {
+  constructor(
+    private readonly repository: LicenseRepository = new LicenseRepository(),
+  ) {}
+
+  async createProtocol(
+    ownerId: string,
+    metadata: CreateProtocolMetadata,
+    files: Express.Multer.File[],
+  ) {
+    validateProtocol(metadata, files);
+    const processCode = `SIGLA-${metadata.protocolDate.slice(0, 4)}-${randomUUID()
+      .replace(/-/g, "")
+      .slice(0, 16)
+      .toUpperCase()}`;
+
+    return this.repository.createProtocol(
+      ownerId,
+      processCode,
+      metadata,
+      files.map((file, index) => ({
+        categoryId: metadata.documents[index].categoryId,
+        name: metadata.documents[index].name,
+        originalName: path.basename(file.originalname.replace(/\\/g, "/")),
+        mimeType: file.mimetype,
+        size: file.size,
+        storageKey: file.filename,
+      })),
+    );
+  }
+
+  async listMine(ownerId: string) {
+    return this.repository.findAllByOwner(ownerId);
+  }
+
+  async findMineById(id: string, ownerId: string) {
+    const license = await this.repository.findByIdAndOwner(id, ownerId);
+    if (!license) throw new LicenseNotFoundError();
+    return license;
+  }
+
+  async findDocumentMine(
+    licenseId: string,
+    documentId: string,
+    ownerId: string,
+  ) {
+    const document = await this.repository.findDocumentByIdAndOwner(
+      licenseId,
+      documentId,
+      ownerId,
+    );
+    if (!document) throw new LicenseNotFoundError();
+    return document;
+  }
+}

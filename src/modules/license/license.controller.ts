@@ -1,0 +1,206 @@
+import { access, unlink } from "node:fs/promises";
+import path from "node:path";
+import type { NextFunction, Request, Response } from "express";
+import { LicenseInputError, LicenseNotFoundError } from "./license.errors";
+import { LicenseService } from "./license.service";
+import { licenseUploadDirectory } from "./license.upload";
+import type {
+  CreateProtocolMetadata,
+  ProtocolDocumentMetadata,
+} from "./license.types";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseMetadata(value: unknown): CreateProtocolMetadata {
+  if (typeof value !== "string") {
+    throw new LicenseInputError("Protocol metadata is required");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new LicenseInputError("Protocol metadata must be valid JSON");
+  }
+
+  if (!isRecord(parsed) || !Array.isArray(parsed.documents)) {
+    throw new LicenseInputError("Protocol metadata is invalid");
+  }
+
+  const documents: ProtocolDocumentMetadata[] = parsed.documents.map(
+    (document: unknown) => {
+      if (
+        !isRecord(document) ||
+        typeof document.categoryId !== "string" ||
+        typeof document.name !== "string"
+      ) {
+        throw new LicenseInputError("Document metadata is invalid");
+      }
+
+      return {
+        categoryId: document.categoryId,
+        name: document.name,
+      };
+    },
+  );
+
+  if (
+    typeof parsed.activityId !== "string" ||
+    typeof parsed.activityName !== "string" ||
+    typeof parsed.licenseType !== "string" ||
+    typeof parsed.protocolDate !== "string" ||
+    typeof parsed.description !== "string"
+  ) {
+    throw new LicenseInputError("Protocol metadata is invalid");
+  }
+
+  return {
+    activityId: parsed.activityId,
+    activityName: parsed.activityName,
+    licenseType: parsed.licenseType,
+    protocolDate: parsed.protocolDate,
+    description: parsed.description,
+    documents,
+  };
+}
+
+function toProtocolDto(license: Awaited<ReturnType<LicenseService["findMineById"]>>) {
+  const protocolDate = license.dataProtocolo.toISOString().slice(0, 10);
+  return {
+    id: license.id,
+    processo: license.processo,
+    activityId: license.activityId,
+    empreendimento: license.empreendimento,
+    tipoLicenca: license.tipoLicenca,
+    status: license.status,
+    dataProtocolo: protocolDate,
+    descricao: license.descricao,
+    protocolOwnerId: license.protocolOwnerId,
+    protocolOwnerName: license.protocolOwner.name,
+    protocolOwnerEmail: license.protocolOwner.email,
+    protocolOwnerCpf: license.protocolOwner.cpf,
+    documentos: license.documentos.map((document) => ({
+      id: document.id,
+      categoryId: document.categoryId,
+      nome: document.name,
+      nomeArquivo: document.originalName,
+      tipo: document.mimeType,
+      dataUpload: document.createdAt.toISOString(),
+    })),
+  };
+}
+
+function respondError(response: Response, error: unknown, operation: string) {
+  if (error instanceof LicenseInputError) {
+    return response.status(400).json({ error: error.message });
+  }
+
+  if (error instanceof LicenseNotFoundError) {
+    return response.status(404).json({ error: error.message });
+  }
+
+  console.error(`Failed to ${operation}`, error);
+  return response.status(500).json({ error: "Internal server error" });
+}
+
+export class LicenseController {
+  constructor(private readonly service: LicenseService = new LicenseService()) {}
+
+  async create(req: Request, res: Response) {
+    const ownerId = req.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+
+    const files = Array.isArray(req.files) ? req.files : [];
+    try {
+      const metadata = parseMetadata(req.body?.metadata);
+      const license = await this.service.createProtocol(ownerId, metadata, files);
+      return res.status(201).json(toProtocolDto(license));
+    } catch (error) {
+      try {
+        await Promise.all(files.map((file) => unlink(file.path)));
+      } catch (cleanupError) {
+        console.error("Failed to remove uploaded documents after protocol error", {
+          error,
+          cleanupError,
+        });
+        return res.status(500).json({
+          error: "Unable to save the protocol and clean up its uploaded documents",
+        });
+      }
+      return respondError(res, error, "create a protocol");
+    }
+  }
+
+  async listMine(req: Request, res: Response) {
+    const ownerId = req.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenses = await this.service.listMine(ownerId);
+      return res.status(200).json(licenses.map(toProtocolDto));
+    } catch (error) {
+      return respondError(res, error, "list protocols");
+    }
+  }
+
+  async findMineById(req: Request, res: Response) {
+    const ownerId = req.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.findMineById(licenseId, ownerId);
+      return res.status(200).json(toProtocolDto(license));
+    } catch (error) {
+      return respondError(res, error, "find protocol");
+    }
+  }
+
+  async downloadDocument(req: Request, res: Response, next: NextFunction) {
+    const ownerId = req.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const documentId = Array.isArray(req.params.documentId)
+        ? req.params.documentId[0]
+        : req.params.documentId;
+      const document = await this.service.findDocumentMine(
+        licenseId,
+        documentId,
+        ownerId,
+      );
+      const filePath = path.resolve(licenseUploadDirectory, document.storageKey);
+      const directoryPrefix = `${licenseUploadDirectory}${path.sep}`;
+      if (!filePath.startsWith(directoryPrefix)) {
+        return res.status(404).json({ error: "License not found" });
+      }
+
+      await access(filePath);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.download(filePath, path.basename(document.originalName), (error) => {
+        if (!error) return;
+        if (!res.headersSent) {
+          res.status(500).json({ error: "Unable to download document" });
+          return;
+        }
+        next(error);
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return res.status(404).json({ error: "Document not found" });
+      }
+      return respondError(res, error, "download protocol document");
+    }
+  }
+}

@@ -20,6 +20,40 @@ model User {
   active                Boolean  @default(true)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
+  licenses              License[] @relation("ProtocolOwner")
+}
+
+model License {
+  id                 String        @id @default(uuid())
+  processo           String        @unique
+  activityId         String
+  empreendimento     String
+  tipoLicenca        String
+  status             LicenseStatus @default(PROTOCOLADO)
+  dataProtocolo      DateTime      @db.Date
+  descricao          String        @default("")
+  protocolOwnerId    String
+  protocolOwner      User          @relation("ProtocolOwner", fields: [protocolOwnerId], references: [id], onDelete: Restrict)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  documentos         LicenseDocument[]
+
+  @@index([protocolOwnerId, createdAt])
+}
+
+model LicenseDocument {
+  id           String   @id @default(uuid())
+  licenseId    String
+  categoryId   String
+  name         String
+  originalName String
+  mimeType     String
+  size         Int
+  storageKey   String   @unique
+  createdAt    DateTime @default(now())
+  license      License  @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+
+  @@index([licenseId])
 }
 
 enum UserRole {
@@ -28,4 +62,14 @@ enum UserRole {
   ANALYST
   ADMINISTRATIVE
   TECHNICAL_RESPONSIBLE
+}
+
+enum LicenseStatus {
+  PROTOCOLADO
+  LICENCIADA
+  VENCIDA
+  EM_ANDAMENTO
+  NOTIFICACAO_PENDENCIAS
+  VISTORIA
+  A_VENCER
 }
