@@ -6,6 +6,7 @@ const routes = Router();
 const controller = new UserController();
 
 routes.post("/", controller.create.bind(controller));
+// Compatibilidade temporária; prefira POST /auth/login.
 routes.post("/login", controller.login.bind(controller));
 
 // Rotas protegidas por autenticação

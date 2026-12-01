@@ -6,11 +6,29 @@ export class UserController {
 
   async create(req: Request, res: Response) {
     try {
-      const { name, email, password } = req.body;
+      const {
+        name,
+        email,
+        password,
+        role,
+        cpf,
+        formacao,
+        numeroRegistro,
+        dataValidadeCadastro,
+        active,
+      } = req.body;
 
-      const user = await this.userService.create({ name, email, password });
-
-      console.log(`ola `, req.body);
+      const user = await this.userService.create({
+        name,
+        email,
+        password,
+        role,
+        cpf,
+        formacao,
+        numeroRegistro,
+        dataValidadeCadastro,
+        active,
+      });
 
       return res.status(201).json(user);
     } catch (error: any) {
@@ -43,9 +61,29 @@ export class UserController {
   async update(req: Request, res: Response) {
     try {
       const { id } = req.params as { id: string };
-      const { name, email, password } = req.body;
+      const {
+        name,
+        email,
+        password,
+        role,
+        cpf,
+        formacao,
+        numeroRegistro,
+        dataValidadeCadastro,
+        active,
+      } = req.body;
 
-      const user = await this.userService.update(id, { name, email, password });
+      const user = await this.userService.update(id, {
+        name,
+        email,
+        password,
+        role,
+        cpf,
+        formacao,
+        numeroRegistro,
+        dataValidadeCadastro,
+        active,
+      });
 
       return res.status(200).json(user);
     } catch (error: any) {
@@ -62,6 +100,19 @@ export class UserController {
       return res.status(200).json(result);
     } catch (error: any) {
       return res.status(400).json({ error: error.message });
+    }
+  }
+
+  async me(req: Request, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: "User not authenticated" });
+      }
+
+      const user = await this.userService.findById(req.user.id);
+      return res.status(200).json({ user });
+    } catch (error: any) {
+      return res.status(404).json({ error: error.message });
     }
   }
 
