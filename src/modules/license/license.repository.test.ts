@@ -4,6 +4,7 @@ const { prismaMock, transactionMock } = vi.hoisted(() => ({
   transactionMock: {
     license: {
       findFirst: vi.fn(),
+      update: vi.fn(),
       updateMany: vi.fn(),
       findUnique: vi.fn(),
     },
@@ -11,7 +12,7 @@ const { prismaMock, transactionMock } = vi.hoisted(() => ({
     licenseTramitation: { create: vi.fn() },
     licenseDocument: { createMany: vi.fn() },
     licenseInspection: { findUnique: vi.fn(), create: vi.fn() },
-    licenseIssuance: { create: vi.fn() },
+    licenseIssuance: { create: vi.fn(), update: vi.fn() },
   },
   prismaMock: {
     license: {
@@ -31,7 +32,7 @@ const { prismaMock, transactionMock } = vi.hoisted(() => ({
 
 vi.mock("../../config/prisma", () => ({ prisma: prismaMock }));
 
-import { LicenseStatus } from "@prisma/client";
+import { LicenseStatus, UserRole } from "@prisma/client";
 import { LicenseRepository } from "./license.repository";
 
 describe("LicenseRepository coordinator queue", () => {
@@ -86,8 +87,18 @@ describe("LicenseRepository coordinator queue", () => {
 
     expect(prismaMock.license.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: LicenseStatus.PROTOCOLADO },
+        where: { status: LicenseStatus.PROTOCOLADO, archivedAt: null },
         orderBy: { createdAt: "desc" },
+      }),
+    );
+  });
+
+  it("lists archived licenses separately from active manager records", async () => {
+    await repository.findAllForManagers(true);
+
+    expect(prismaMock.license.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { archivedAt: { not: null } },
       }),
     );
   });
@@ -98,7 +109,11 @@ describe("LicenseRepository coordinator queue", () => {
 
     expect(prismaMock.license.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "license-1", status: LicenseStatus.PROTOCOLADO },
+        where: {
+          id: "license-1",
+          status: LicenseStatus.PROTOCOLADO,
+          archivedAt: null,
+        },
       }),
     );
     expect(prismaMock.licenseDocument.findFirst).toHaveBeenCalledWith(
@@ -106,7 +121,7 @@ describe("LicenseRepository coordinator queue", () => {
         where: {
           id: "document-1",
           licenseId: "license-1",
-          license: { status: LicenseStatus.PROTOCOLADO },
+          license: { status: LicenseStatus.PROTOCOLADO, archivedAt: null },
         },
       }),
     );
@@ -118,6 +133,7 @@ describe("LicenseRepository coordinator queue", () => {
 
     const issuanceFilter = {
       status: LicenseStatus.VISTORIA,
+      archivedAt: null,
       issuance: null,
       inspections: { some: { approved: true } },
     };
@@ -155,16 +171,56 @@ describe("LicenseRepository coordinator queue", () => {
 
     expect(prismaMock.license.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { assignedAnalystId: "analyst-1" },
+        where: { assignedAnalystId: "analyst-1", archivedAt: null },
         orderBy: { updatedAt: "desc" },
       }),
     );
     expect(prismaMock.license.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "license-1", assignedAnalystId: "analyst-1" },
+        where: {
+          id: "license-1",
+          assignedAnalystId: "analyst-1",
+          archivedAt: null,
+        },
       }),
     );
     expect(prismaMock.licenseDocument.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "document-1",
+          licenseId: "license-1",
+          license: { assignedAnalystId: "analyst-1", archivedAt: null },
+        },
+      }),
+    );
+  });
+
+  it("scopes general document downloads to the owner or assigned analyst", async () => {
+    await repository.findVisibleDocumentById(
+      "license-1",
+      "document-1",
+      "owner-1",
+      UserRole.TECHNICAL_RESPONSIBLE,
+    );
+    await repository.findVisibleDocumentById(
+      "license-1",
+      "document-1",
+      "analyst-1",
+      UserRole.ANALYST,
+    );
+
+    expect(prismaMock.licenseDocument.findFirst).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: {
+          id: "document-1",
+          licenseId: "license-1",
+          license: { protocolOwnerId: "owner-1" },
+        },
+      }),
+    );
+    expect(prismaMock.licenseDocument.findFirst).toHaveBeenNthCalledWith(
+      2,
       expect.objectContaining({
         where: {
           id: "document-1",
@@ -185,7 +241,11 @@ describe("LicenseRepository coordinator queue", () => {
     );
 
     expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
-      where: { id: "license-1", status: LicenseStatus.PROTOCOLADO },
+      where: {
+        id: "license-1",
+        status: LicenseStatus.PROTOCOLADO,
+        archivedAt: null,
+      },
       data: {
         assignedAnalystId: "analyst-1",
         status: LicenseStatus.EM_ANDAMENTO,
@@ -233,6 +293,7 @@ describe("LicenseRepository coordinator queue", () => {
       where: {
         id: "license-1",
         status: LicenseStatus.VISTORIA,
+        archivedAt: null,
         issuance: null,
         inspections: { some: { approved: true } },
       },
@@ -287,6 +348,7 @@ describe("LicenseRepository coordinator queue", () => {
         id: "license-1",
         assignedAnalystId: "analyst-1",
         status: LicenseStatus.EM_ANDAMENTO,
+        archivedAt: null,
       },
       data: { status: LicenseStatus.VISTORIA },
     });
@@ -368,6 +430,7 @@ describe("LicenseRepository coordinator queue", () => {
         id: "license-1",
         protocolOwnerId: "owner-1",
         status: LicenseStatus.NOTIFICACAO_PENDENCIAS,
+        archivedAt: null,
       },
       data: { status: LicenseStatus.EM_ANDAMENTO },
     });
@@ -396,6 +459,7 @@ describe("LicenseRepository coordinator queue", () => {
           id: "license-1",
           assignedAnalystId: "analyst-1",
           status: LicenseStatus.VISTORIA,
+          archivedAt: null,
         },
       }),
     );
@@ -429,8 +493,119 @@ describe("LicenseRepository coordinator queue", () => {
         id: "license-1",
         assignedAnalystId: "analyst-1",
         status: LicenseStatus.VISTORIA,
+        archivedAt: null,
       },
       data: { status: LicenseStatus.VISTORIA },
+    });
+  });
+
+  it("archives licenses reversibly and records a tramitation without changing status", async () => {
+    transactionMock.license.findFirst.mockResolvedValueOnce({
+      status: LicenseStatus.EM_ANDAMENTO,
+    });
+    transactionMock.license.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await repository.setArchived("license-1", "coordinator-1", true);
+
+    expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
+      where: { id: "license-1", archivedAt: null },
+      data: {
+        archivedAt: expect.any(Date),
+        archivedById: "coordinator-1",
+      },
+    });
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        descricao: "Processo arquivado.",
+        statusAnterior: LicenseStatus.EM_ANDAMENTO,
+        statusNovo: LicenseStatus.EM_ANDAMENTO,
+      }),
+    });
+  });
+
+  it("restores only archived licenses and clears their archival metadata", async () => {
+    transactionMock.license.findFirst.mockResolvedValueOnce({
+      status: LicenseStatus.LICENCIADA,
+    });
+    transactionMock.license.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await repository.setArchived("license-1", "coordinator-1", false);
+
+    expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
+      where: { id: "license-1", archivedAt: { not: null } },
+      data: { archivedAt: null, archivedById: null },
+    });
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        descricao: "Processo restaurado.",
+        statusAnterior: LicenseStatus.LICENCIADA,
+        statusNovo: LicenseStatus.LICENCIADA,
+      }),
+    });
+  });
+
+  it("records administrative tramitation without changing the license status", async () => {
+    transactionMock.license.findFirst.mockResolvedValueOnce({
+      status: LicenseStatus.EM_ANDAMENTO,
+    });
+
+    await repository.registerAdministrativeTramitation(
+      "license-1",
+      "coordinator-1",
+      {
+        data: "2026-12-10",
+        orgao: "Coordenação",
+        descricao: "Documentação conferida.",
+      },
+    );
+
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: "coordinator-1",
+        data: new Date("2026-12-10T00:00:00.000Z"),
+        statusAnterior: LicenseStatus.EM_ANDAMENTO,
+        statusNovo: LicenseStatus.EM_ANDAMENTO,
+      }),
+    });
+    expect(transactionMock.license.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("updates validity and the matching generated PDF metadata atomically", async () => {
+    transactionMock.license.findFirst.mockResolvedValueOnce({
+      status: LicenseStatus.LICENCIADA,
+      issuance: {
+        dataEmissao: new Date("2026-12-10T00:00:00.000Z"),
+      },
+    });
+
+    await repository.updateLicense(
+      "license-1",
+      "coordinator-1",
+      "Coordenação",
+      { validade: "2028-12-10" },
+      undefined,
+      {
+        validade: "2028-12-10",
+        storageKey: "new-license.pdf",
+        fileName: "licenca.pdf",
+        fileSize: 2048,
+      },
+    );
+
+    expect(transactionMock.licenseIssuance.update).toHaveBeenCalledWith({
+      where: { licenseId: "license-1" },
+      data: {
+        validade: new Date("2028-12-10T00:00:00.000Z"),
+        storageKey: "new-license.pdf",
+        fileName: "licenca.pdf",
+        fileSize: 2048,
+      },
+    });
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        statusAnterior: LicenseStatus.LICENCIADA,
+        statusNovo: LicenseStatus.LICENCIADA,
+      }),
     });
   });
 });

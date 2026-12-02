@@ -1,8 +1,10 @@
 import { access, unlink } from "node:fs/promises";
 import path from "node:path";
+import { UserRole } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import {
   LicenseConflictError,
+  LicenseForbiddenError,
   LicenseInputError,
   LicenseNotFoundError,
 } from "./license.errors";
@@ -71,6 +73,13 @@ function parseMetadata(value: unknown): CreateProtocolMetadata {
   };
 }
 
+function canSeeOwnerContact(role: UserRole): boolean {
+  return (
+    role === UserRole.TECHNICAL_RESPONSIBLE ||
+    role === UserRole.COORDINATOR
+  );
+}
+
 function toProtocolDto(
   license: Awaited<ReturnType<LicenseService["findMineById"]>>,
   includeOwnerContact = true,
@@ -87,6 +96,8 @@ function toProtocolDto(
     descricao: license.descricao,
     protocolOwnerId: license.protocolOwnerId,
     protocolOwnerName: license.protocolOwner.name,
+    archivedAt: license.archivedAt?.toISOString() ?? null,
+    archivedById: license.archivedById,
     assignedAnalystId: license.assignedAnalystId,
     assignedAnalystName: license.assignedAnalyst?.name ?? null,
     ...(includeOwnerContact && {
@@ -207,6 +218,10 @@ function respondError(response: Response, error: unknown, operation: string) {
     return response.status(409).json({ error: error.message });
   }
 
+  if (error instanceof LicenseForbiddenError) {
+    return response.status(403).json({ error: error.message });
+  }
+
   console.error(`Failed to ${operation}`, error);
   return response.status(500).json({ error: "Internal server error" });
 }
@@ -250,6 +265,144 @@ export class LicenseController {
         .json(licenses.map((license) => toProtocolDto(license)));
     } catch (error) {
       return respondError(res, error, "list protocols");
+    }
+  }
+
+  async listVisible(req: Request, res: Response) {
+    const user = req.user;
+    if (!user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    const archivedParameter = req.query.archived;
+    if (
+      archivedParameter !== undefined &&
+      archivedParameter !== "true" &&
+      archivedParameter !== "false"
+    ) {
+      return respondError(
+        res,
+        new LicenseInputError("Archived filter must be true or false"),
+        "list licenses",
+      );
+    }
+
+    try {
+      const licenses = await this.service.listVisible(
+        user.id,
+        user.role,
+        archivedParameter === "true",
+      );
+      return res
+        .status(200)
+        .json(
+          licenses.map((license) =>
+            toProtocolDto(license, canSeeOwnerContact(user.role)),
+          ),
+        );
+    } catch (error) {
+      return respondError(res, error, "list licenses");
+    }
+  }
+
+  async findVisibleById(req: Request, res: Response) {
+    const user = req.user;
+    if (!user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.findVisibleById(
+        licenseId,
+        user.id,
+        user.role,
+      );
+      return res
+        .status(200)
+        .json(toProtocolDto(license, canSeeOwnerContact(user.role)));
+    } catch (error) {
+      return respondError(res, error, "find license");
+    }
+  }
+
+  async updateLicense(req: Request, res: Response) {
+    const user = req.user;
+    if (!user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.updateLicense(
+        licenseId,
+        user.id,
+        user.role,
+        req.body,
+      );
+      return res
+        .status(200)
+        .json(toProtocolDto(license, canSeeOwnerContact(user.role)));
+    } catch (error) {
+      return respondError(res, error, "update license");
+    }
+  }
+
+  async registerAdministrativeTramitation(req: Request, res: Response) {
+    const user = req.user;
+    if (!user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.registerAdministrativeTramitation(
+        licenseId,
+        user.id,
+        user.role,
+        req.body,
+      );
+      return res
+        .status(201)
+        .json(toProtocolDto(license, canSeeOwnerContact(user.role)));
+    } catch (error) {
+      return respondError(res, error, "register administrative tramitation");
+    }
+  }
+
+  async archiveLicense(req: Request, res: Response) {
+    return this.updateArchivedState(req, res, true);
+  }
+
+  async restoreLicense(req: Request, res: Response) {
+    return this.updateArchivedState(req, res, false);
+  }
+
+  private async updateArchivedState(
+    req: Request,
+    res: Response,
+    archived: boolean,
+  ) {
+    const user = req.user;
+    if (!user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.setArchived(
+        licenseId,
+        user.id,
+        user.role,
+        archived,
+      );
+      return res
+        .status(200)
+        .json(toProtocolDto(license, canSeeOwnerContact(user.role)));
+    } catch (error) {
+      return respondError(
+        res,
+        error,
+        archived ? "archive license" : "restore license",
+      );
     }
   }
 
@@ -487,6 +640,29 @@ export class LicenseController {
       res,
       next,
       () => this.service.findDocumentMine(licenseId, documentId, ownerId),
+    );
+  }
+
+  async downloadVisibleDocument(req: Request, res: Response, next: NextFunction) {
+    const user = req.user;
+    if (!user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    const licenseId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const documentId = Array.isArray(req.params.documentId)
+      ? req.params.documentId[0]
+      : req.params.documentId;
+    return this.downloadFile(
+      res,
+      next,
+      () =>
+        this.service.findVisibleDocument(
+          licenseId,
+          documentId,
+          user.id,
+          user.role,
+        ),
     );
   }
 

@@ -16,6 +16,19 @@ const coordinatorOnly = [
   roleMiddleware(UserRole.COORDINATOR),
 ];
 const analystOnly = [authMiddleware, roleMiddleware(UserRole.ANALYST)];
+const licenseReaders = [
+  authMiddleware,
+  roleMiddleware(
+    UserRole.TECHNICAL_RESPONSIBLE,
+    UserRole.COORDINATOR,
+    UserRole.SECRETARY,
+    UserRole.ANALYST,
+  ),
+];
+const licenseManagers = [
+  authMiddleware,
+  roleMiddleware(UserRole.TECHNICAL_RESPONSIBLE, UserRole.COORDINATOR),
+];
 
 routes.post(
   "/",
@@ -113,6 +126,29 @@ routes.get(
   "/assigned/:id/documents/:documentId",
   ...analystOnly,
   controller.downloadAssignedDocument.bind(controller),
+);
+routes.get(
+  "/:id/documents/:documentId",
+  ...licenseReaders,
+  controller.downloadVisibleDocument.bind(controller),
+);
+routes.get("/", ...licenseReaders, controller.listVisible.bind(controller));
+routes.get("/:id", ...licenseReaders, controller.findVisibleById.bind(controller));
+routes.patch("/:id", ...licenseManagers, controller.updateLicense.bind(controller));
+routes.post(
+  "/:id/tramitations",
+  ...coordinatorOnly,
+  controller.registerAdministrativeTramitation.bind(controller),
+);
+routes.post(
+  "/:id/archive",
+  ...licenseManagers,
+  controller.archiveLicense.bind(controller),
+);
+routes.post(
+  "/:id/restore",
+  ...licenseManagers,
+  controller.restoreLicense.bind(controller),
 );
 
 export default routes;

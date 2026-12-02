@@ -6,9 +6,12 @@ const { repository, storage } = vi.hoisted(() => ({
   repository: {
     createProtocol: vi.fn(),
     findAllByOwner: vi.fn(),
+    findAllForManagers: vi.fn(),
     findAllAssignedToAnalyst: vi.fn(),
     findQueue: vi.fn(),
+    findById: vi.fn(),
     findByIdAndOwner: vi.fn(),
+    findVisibleDocumentById: vi.fn(),
     findAssignedByIdAndAnalyst: vi.fn(),
     findQueuedById: vi.fn(),
     findDocumentByIdAndOwner: vi.fn(),
@@ -23,6 +26,9 @@ const { repository, storage } = vi.hoisted(() => ({
     findReadyForIssuanceById: vi.fn(),
     issueLicense: vi.fn(),
     findIssuedLicenseByIdAndOwner: vi.fn(),
+    updateLicense: vi.fn(),
+    registerAdministrativeTramitation: vi.fn(),
+    setArchived: vi.fn(),
   },
   storage: {
     mkdir: vi.fn(),
@@ -50,7 +56,12 @@ vi.mock("./license.pdf", () => ({
   generateLicensePdf: storage.generateLicensePdf,
 }));
 
-import { LicenseInputError, LicenseNotFoundError } from "./license.errors";
+import { UserRole } from "@prisma/client";
+import {
+  LicenseConflictError,
+  LicenseInputError,
+  LicenseNotFoundError,
+} from "./license.errors";
 import { LicenseService } from "./license.service";
 import type { CreateProtocolMetadata } from "./license.types";
 
@@ -84,8 +95,10 @@ describe("LicenseService", () => {
     vi.clearAllMocks();
     repository.createProtocol.mockResolvedValue({ id: "license-1" });
     repository.findAllByOwner.mockResolvedValue([]);
+    repository.findAllForManagers.mockResolvedValue([]);
     repository.findAllAssignedToAnalyst.mockResolvedValue([]);
     repository.findQueue.mockResolvedValue([]);
+    repository.findById.mockResolvedValue({ id: "license-1" });
     repository.findByIdAndOwner.mockResolvedValue({ id: "license-1" });
     repository.findAssignedByIdAndAnalyst.mockResolvedValue({
       id: "license-1",
@@ -124,6 +137,11 @@ describe("LicenseService", () => {
     repository.findIssuedLicenseByIdAndOwner.mockResolvedValue({
       id: "issuance-1",
     });
+    repository.updateLicense.mockResolvedValue({ id: "license-1" });
+    repository.registerAdministrativeTramitation.mockResolvedValue({
+      id: "license-1",
+    });
+    repository.setArchived.mockResolvedValue({ id: "license-1" });
     storage.generateLicensePdf.mockResolvedValue(Buffer.from("%PDF test"));
     service = new LicenseService();
   });
@@ -170,6 +188,166 @@ describe("LicenseService", () => {
     await service.listMine("owner-1");
 
     expect(repository.findAllByOwner).toHaveBeenCalledWith("owner-1");
+  });
+
+  it("regenerates an issued PDF when a coordinator updates its validity", async () => {
+    repository.findById.mockResolvedValueOnce({
+      id: "license-1",
+      archivedAt: null,
+      processo: "SIGLA-2026-AB12CD34",
+      empreendimento: "Atividade atual",
+      tipoLicenca: "Licença Prévia",
+      protocolOwner: { name: "Ana Teipal" },
+      issuance: {
+        numeroControle: "SIGLA-LIC-2026-ABCDEF012345",
+        dataEmissao: new Date("2026-12-10T00:00:00.000Z"),
+        validade: new Date("2027-12-10T00:00:00.000Z"),
+        storageKey: "old-license.pdf",
+        fileName: "licenca.pdf",
+      },
+    });
+    repository.updateLicense.mockResolvedValueOnce({ id: "license-1" });
+
+    await service.updateLicense(
+      "license-1",
+      "coordinator-1",
+      UserRole.COORDINATOR,
+      {
+        empreendimento: "Atividade revisada",
+        validade: "2028-12-10",
+      },
+    );
+
+    expect(storage.generateLicensePdf).toHaveBeenCalledWith(
+      expect.objectContaining({
+        numeroControle: "SIGLA-LIC-2026-ABCDEF012345",
+        empreendimento: "Atividade revisada",
+        dataEmissao: "2026-12-10",
+        validade: "2028-12-10",
+      }),
+    );
+    expect(repository.updateLicense).toHaveBeenCalledWith(
+      "license-1",
+      "coordinator-1",
+      "Coordenação",
+      { empreendimento: "Atividade revisada", validade: "2028-12-10" },
+      undefined,
+      expect.objectContaining({
+        validade: "2028-12-10",
+        storageKey: expect.stringMatching(/\.pdf$/),
+        fileName: "licenca.pdf",
+        fileSize: Buffer.byteLength("%PDF test"),
+      }),
+    );
+    expect(storage.unlink).toHaveBeenCalledWith(
+      expect.stringContaining("old-license.pdf"),
+    );
+  });
+
+  it("rejects validity updates for licenses that have not been issued", async () => {
+    await expect(
+      service.updateLicense(
+        "license-1",
+        "coordinator-1",
+        UserRole.COORDINATOR,
+        { validade: "2028-12-10" },
+      ),
+    ).rejects.toBeInstanceOf(LicenseConflictError);
+    expect(repository.updateLicense).not.toHaveBeenCalled();
+  });
+
+  it("scopes general license lists and details to the authenticated role", async () => {
+    await service.listVisible("coordinator-1", UserRole.COORDINATOR);
+    await service.listVisible("owner-1", UserRole.TECHNICAL_RESPONSIBLE, true);
+    await service.listVisible("analyst-1", UserRole.ANALYST);
+
+    expect(repository.findAllForManagers).toHaveBeenCalledWith(false);
+    expect(repository.findAllByOwner).toHaveBeenLastCalledWith("owner-1", true);
+    expect(repository.findAllAssignedToAnalyst).toHaveBeenLastCalledWith(
+      "analyst-1",
+      false,
+    );
+
+    await service.findVisibleById(
+      "license-1",
+      "analyst-1",
+      UserRole.ANALYST,
+    );
+    expect(repository.findAssignedByIdAndAnalyst).toHaveBeenLastCalledWith(
+      "license-1",
+      "analyst-1",
+    );
+  });
+
+  it("limits owner edits and prevents administrative updates from changing status", async () => {
+    await service.updateLicense(
+      "license-1",
+      "owner-1",
+      UserRole.TECHNICAL_RESPONSIBLE,
+      { empreendimento: "Novo nome", descricao: "Descrição atualizada" },
+    );
+
+    expect(repository.updateLicense).toHaveBeenCalledWith(
+      "license-1",
+      "owner-1",
+      "Responsável Técnico",
+      { empreendimento: "Novo nome", descricao: "Descrição atualizada" },
+      "owner-1",
+      undefined,
+    );
+    await expect(
+      service.updateLicense(
+        "license-1",
+        "owner-1",
+        UserRole.TECHNICAL_RESPONSIBLE,
+        { validade: "2028-12-10" },
+      ),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+  });
+
+  it("records administrative tramitation and supports reversible archiving", async () => {
+    await service.registerAdministrativeTramitation(
+      "license-1",
+      "coordinator-1",
+      UserRole.COORDINATOR,
+      {
+        data: "2026-12-10",
+        orgao: "Coordenação",
+        descricao: "Documentação conferida.",
+      },
+    );
+    expect(repository.registerAdministrativeTramitation).toHaveBeenCalledWith(
+      "license-1",
+      "coordinator-1",
+      {
+        data: "2026-12-10",
+        orgao: "Coordenação",
+        descricao: "Documentação conferida.",
+      },
+    );
+
+    await service.setArchived(
+      "license-1",
+      "owner-1",
+      UserRole.TECHNICAL_RESPONSIBLE,
+      true,
+    );
+    expect(repository.setArchived).toHaveBeenCalledWith(
+      "license-1",
+      "owner-1",
+      true,
+      "owner-1",
+    );
+
+    repository.setArchived.mockResolvedValueOnce(null);
+    await expect(
+      service.setArchived(
+        "license-1",
+        "coordinator-1",
+        UserRole.COORDINATOR,
+        true,
+      ),
+    ).rejects.toBeInstanceOf(LicenseConflictError);
   });
 
   it("lists and resolves only protocols assigned to the authenticated analyst", async () => {

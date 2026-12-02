@@ -7,7 +7,10 @@ import {
 import { prisma } from "../../config/prisma";
 import type {
   CreateInspectionInput,
+  RegisterAdministrativeTramitationInput,
   LicenseIssuanceFile,
+  UpdatedLicenseIssuanceFile,
+  UpdateLicenseInput,
   CreateProtocolMetadata,
   CreateTechnicalOpinionInput,
 } from "./license.types";
@@ -116,9 +119,23 @@ export class LicenseRepository {
     });
   }
 
-  async findAllByOwner(ownerId: string): Promise<LicenseRecord[]> {
+  async findAllByOwner(
+    ownerId: string,
+    archived = false,
+  ): Promise<LicenseRecord[]> {
     return prisma.license.findMany({
-      where: { protocolOwnerId: ownerId },
+      where: {
+        protocolOwnerId: ownerId,
+        archivedAt: archived ? { not: null } : null,
+      },
+      include: licenseRelations,
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  async findAllForManagers(archived = false): Promise<LicenseRecord[]> {
+    return prisma.license.findMany({
+      where: { archivedAt: archived ? { not: null } : null },
       include: licenseRelations,
       orderBy: { createdAt: "desc" },
     });
@@ -126,7 +143,7 @@ export class LicenseRepository {
 
   async findQueue(): Promise<LicenseRecord[]> {
     return prisma.license.findMany({
-      where: { status: LicenseStatus.PROTOCOLADO },
+      where: { status: LicenseStatus.PROTOCOLADO, archivedAt: null },
       include: licenseRelations,
       orderBy: { createdAt: "desc" },
     });
@@ -136,6 +153,7 @@ export class LicenseRepository {
     return prisma.license.findMany({
       where: {
         status: LicenseStatus.VISTORIA,
+        archivedAt: null,
         issuance: null,
         inspections: { some: { approved: true } },
       },
@@ -146,11 +164,223 @@ export class LicenseRepository {
 
   async findAllAssignedToAnalyst(
     analystId: string,
+    archived = false,
   ): Promise<LicenseRecord[]> {
     return prisma.license.findMany({
-      where: { assignedAnalystId: analystId },
+      where: {
+        assignedAnalystId: analystId,
+        archivedAt: archived ? { not: null } : null,
+      },
       include: licenseRelations,
       orderBy: { updatedAt: "desc" },
+    });
+  }
+
+  async findById(id: string): Promise<LicenseRecord | null> {
+    return prisma.license.findUnique({
+      where: { id },
+      include: licenseRelations,
+    });
+  }
+
+  async findVisibleDocumentById(
+    licenseId: string,
+    documentId: string,
+    userId: string,
+    role: UserRole,
+  ): Promise<LicenseDocument | null> {
+    let licenseFilter: Prisma.LicenseWhereInput = {};
+    switch (role) {
+      case UserRole.TECHNICAL_RESPONSIBLE:
+        licenseFilter = { protocolOwnerId: userId };
+        break;
+      case UserRole.ANALYST:
+        licenseFilter = { assignedAnalystId: userId };
+        break;
+      case UserRole.COORDINATOR:
+      case UserRole.SECRETARY:
+        break;
+      default:
+        return null;
+    }
+
+    return prisma.licenseDocument.findFirst({
+      where: {
+        id: documentId,
+        licenseId,
+        license: licenseFilter,
+      },
+    });
+  }
+
+  async updateLicense(
+    id: string,
+    actorId: string,
+    orgao: string,
+    input: UpdateLicenseInput,
+    ownerId?: string,
+    updatedIssuance?: UpdatedLicenseIssuanceFile,
+  ): Promise<LicenseRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const where: Prisma.LicenseWhereInput = {
+        id,
+        archivedAt: null,
+        ...(ownerId
+          ? {
+              protocolOwnerId: ownerId,
+              status: LicenseStatus.PROTOCOLADO,
+            }
+          : {}),
+      };
+      const current = await transaction.license.findFirst({
+        where,
+        include: { issuance: true },
+      });
+      if (!current) return null;
+
+      const issuanceValidity = input.validade
+        ? new Date(`${input.validade}T00:00:00.000Z`)
+        : null;
+      if (
+        issuanceValidity &&
+        (!current.issuance ||
+          issuanceValidity <= current.issuance.dataEmissao ||
+          !updatedIssuance)
+      ) {
+        return null;
+      }
+      const updatedIssuanceValidity = updatedIssuance
+        ? new Date(`${updatedIssuance.validade}T00:00:00.000Z`)
+        : null;
+      if (
+        updatedIssuanceValidity &&
+        (!current.issuance ||
+          updatedIssuanceValidity <= current.issuance.dataEmissao)
+      ) {
+        return null;
+      }
+
+      const licenseData: Prisma.LicenseUpdateInput = {};
+      if (input.empreendimento !== undefined) {
+        licenseData.empreendimento = input.empreendimento;
+      }
+      if (input.tipoLicenca !== undefined) {
+        licenseData.tipoLicenca = input.tipoLicenca;
+      }
+      if (input.descricao !== undefined) licenseData.descricao = input.descricao;
+
+      if (Object.keys(licenseData).length > 0) {
+        await transaction.license.update({
+          where: { id },
+          data: licenseData,
+        });
+      }
+      if (updatedIssuance && updatedIssuanceValidity) {
+        await transaction.licenseIssuance.update({
+          where: { licenseId: id },
+          data: {
+            validade: updatedIssuanceValidity,
+            storageKey: updatedIssuance.storageKey,
+            fileName: updatedIssuance.fileName,
+            fileSize: updatedIssuance.fileSize,
+          },
+        });
+      }
+
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId: id,
+          actorId,
+          data: new Date(),
+          descricao: ownerId
+            ? "Dados do protocolo atualizados pelo responsável técnico."
+            : "Dados administrativos da licença atualizados.",
+          orgao,
+          statusAnterior: current.status,
+          statusNovo: current.status,
+        },
+      });
+
+      return transaction.license.findUnique({
+        where: { id },
+        include: licenseRelations,
+      });
+    });
+  }
+
+  async registerAdministrativeTramitation(
+    licenseId: string,
+    actorId: string,
+    input: RegisterAdministrativeTramitationInput,
+  ): Promise<LicenseRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const license = await transaction.license.findFirst({
+        where: { id: licenseId, archivedAt: null },
+        select: { status: true },
+      });
+      if (!license) return null;
+
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId,
+          actorId,
+          data: new Date(`${input.data}T00:00:00.000Z`),
+          orgao: input.orgao,
+          descricao: input.descricao,
+          statusAnterior: license.status,
+          statusNovo: license.status,
+        },
+      });
+
+      return transaction.license.findUnique({
+        where: { id: licenseId },
+        include: licenseRelations,
+      });
+    });
+  }
+
+  async setArchived(
+    id: string,
+    actorId: string,
+    archived: boolean,
+    ownerId?: string,
+  ): Promise<LicenseRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const where: Prisma.LicenseWhereInput = {
+        id,
+        archivedAt: archived ? null : { not: null },
+        ...(ownerId ? { protocolOwnerId: ownerId } : {}),
+      };
+      const current = await transaction.license.findFirst({
+        where,
+        select: { status: true },
+      });
+      if (!current) return null;
+
+      const result = await transaction.license.updateMany({
+        where,
+        data: archived
+          ? { archivedAt: new Date(), archivedById: actorId }
+          : { archivedAt: null, archivedById: null },
+      });
+      if (result.count === 0) return null;
+
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId: id,
+          actorId,
+          data: new Date(),
+          descricao: archived ? "Processo arquivado." : "Processo restaurado.",
+          orgao: ownerId ? "Responsável Técnico" : "Coordenação",
+          statusAnterior: current.status,
+          statusNovo: current.status,
+        },
+      });
+
+      return transaction.license.findUnique({
+        where: { id },
+        include: licenseRelations,
+      });
     });
   }
 
@@ -174,7 +404,11 @@ export class LicenseRepository {
   ): Promise<LicenseRecord | null> {
     return prisma.$transaction(async (transaction) => {
       const result = await transaction.license.updateMany({
-        where: { id: licenseId, status: LicenseStatus.PROTOCOLADO },
+        where: {
+          id: licenseId,
+          status: LicenseStatus.PROTOCOLADO,
+          archivedAt: null,
+        },
         data: {
           assignedAnalystId: analystId,
           status: LicenseStatus.EM_ANDAMENTO,
@@ -214,7 +448,7 @@ export class LicenseRepository {
 
   async findQueuedById(id: string): Promise<LicenseRecord | null> {
     return prisma.license.findFirst({
-      where: { id, status: LicenseStatus.PROTOCOLADO },
+      where: { id, status: LicenseStatus.PROTOCOLADO, archivedAt: null },
       include: licenseRelations,
     });
   }
@@ -224,6 +458,7 @@ export class LicenseRepository {
       where: {
         id,
         status: LicenseStatus.VISTORIA,
+        archivedAt: null,
         issuance: null,
         inspections: { some: { approved: true } },
       },
@@ -236,7 +471,7 @@ export class LicenseRepository {
     analystId: string,
   ): Promise<LicenseRecord | null> {
     return prisma.license.findFirst({
-      where: { id, assignedAnalystId: analystId },
+      where: { id, assignedAnalystId: analystId, archivedAt: null },
       include: licenseRelations,
     });
   }
@@ -256,6 +491,7 @@ export class LicenseRepository {
           id: licenseId,
           assignedAnalystId: analystId,
           status: LicenseStatus.EM_ANDAMENTO,
+          archivedAt: null,
         },
         data: { status: nextStatus },
       });
@@ -315,6 +551,7 @@ export class LicenseRepository {
           id: licenseId,
           protocolOwnerId: ownerId,
           status: LicenseStatus.NOTIFICACAO_PENDENCIAS,
+          archivedAt: null,
         },
         data: { status: LicenseStatus.EM_ANDAMENTO },
       });
@@ -353,6 +590,7 @@ export class LicenseRepository {
           id: licenseId,
           assignedAnalystId: analystId,
           status: LicenseStatus.VISTORIA,
+          archivedAt: null,
         },
         select: {
           id: true,
@@ -382,6 +620,7 @@ export class LicenseRepository {
           id: licenseId,
           assignedAnalystId: analystId,
           status: LicenseStatus.VISTORIA,
+          archivedAt: null,
         },
         data: { status: nextStatus },
       });
@@ -426,6 +665,7 @@ export class LicenseRepository {
         where: {
           id: licenseId,
           status: LicenseStatus.VISTORIA,
+          archivedAt: null,
           issuance: null,
           inspections: { some: { approved: true } },
         },
@@ -498,7 +738,7 @@ export class LicenseRepository {
       where: {
         id: documentId,
         licenseId,
-        license: { status: LicenseStatus.PROTOCOLADO },
+        license: { status: LicenseStatus.PROTOCOLADO, archivedAt: null },
       },
     });
   }
@@ -513,6 +753,7 @@ export class LicenseRepository {
         licenseId,
         license: {
           status: LicenseStatus.VISTORIA,
+          archivedAt: null,
           issuance: null,
           inspections: { some: { approved: true } },
         },
@@ -529,7 +770,7 @@ export class LicenseRepository {
       where: {
         id: documentId,
         licenseId,
-        license: { assignedAnalystId: analystId },
+        license: { assignedAnalystId: analystId, archivedAt: null },
       },
     });
   }

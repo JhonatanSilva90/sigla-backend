@@ -47,3 +47,23 @@ export interface LicenseIssuanceFile {
   fileName: string;
   fileSize: number;
 }
+
+export interface UpdateLicenseInput {
+  empreendimento?: string;
+  tipoLicenca?: string;
+  descricao?: string;
+  validade?: string;
+}
+
+export interface UpdatedLicenseIssuanceFile {
+  validade: string;
+  storageKey: string;
+  fileName: string;
+  fileSize: number;
+}
+
+export interface RegisterAdministrativeTramitationInput {
+  data: string;
+  orgao: string;
+  descricao: string;
+}

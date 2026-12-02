@@ -26,6 +26,7 @@ model User {
   authoredTramitations LicenseTramitation[] @relation("TramitationActor")
   inspections          LicenseInspection[]
   issuedLicenses       LicenseIssuance[]    @relation("LicenseIssuer")
+  archivedLicenses     License[]            @relation("LicenseArchiver")
 }
 
 model License {
@@ -41,6 +42,9 @@ model License {
   protocolOwner     User                 @relation("ProtocolOwner", fields: [protocolOwnerId], references: [id], onDelete: Restrict)
   assignedAnalystId String?
   assignedAnalyst   User?                @relation("AssignedAnalyst", fields: [assignedAnalystId], references: [id], onDelete: Restrict)
+  archivedAt        DateTime?
+  archivedById      String?
+  archivedBy        User?                @relation("LicenseArchiver", fields: [archivedById], references: [id], onDelete: Restrict)
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
   documentos        LicenseDocument[]

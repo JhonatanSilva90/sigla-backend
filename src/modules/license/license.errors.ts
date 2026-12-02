@@ -18,3 +18,10 @@ export class LicenseConflictError extends Error {
     this.name = "LicenseConflictError";
   }
 }
+
+export class LicenseForbiddenError extends Error {
+  constructor() {
+    super("User is not allowed to perform this operation");
+    this.name = "LicenseForbiddenError";
+  }
+}

@@ -210,6 +210,13 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | Método | Rota | Descrição |
 | ------ | ---- | --------- |
 | POST | `/licenses` | Criar protocolo (`TECHNICAL_RESPONSIBLE`) |
+| GET | `/licenses?archived=false` | Listar licenças visíveis ao perfil autenticado |
+| GET | `/licenses/:id` | Consultar licença visível ao perfil autenticado |
+| GET | `/licenses/:id/documents/:documentId` | Baixar anexo de licença visível ao perfil autenticado |
+| PATCH | `/licenses/:id` | Atualizar dados permitidos do protocolo ou da licença |
+| POST | `/licenses/:id/tramitations` | Registrar tramitação administrativa sem alterar o status (`COORDINATOR`) |
+| POST | `/licenses/:id/archive` | Arquivar reversivelmente uma licença própria ou administrada |
+| POST | `/licenses/:id/restore` | Restaurar uma licença arquivada própria ou administrada |
 | GET | `/licenses/mine` | Listar os protocolos do usuário autenticado (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/mine/:id` | Consultar um protocolo próprio (`TECHNICAL_RESPONSIBLE`) |
 | POST | `/licenses/mine/:id/required-documents` | Enviar documentos complementares após notificação (`TECHNICAL_RESPONSIBLE`) |
@@ -230,6 +237,9 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | GET | `/licenses/assigned/:id/documents/:documentId` | Baixar anexo de protocolo atribuído (`ANALYST`) |
 
 A fila do Coordenador inclui apenas protocolos com status `PROTOCOLADO`. A consulta de detalhes e os downloads usam o mesmo critério, além de exigir o perfil `COORDINATOR`.
+As rotas gerais de licença limitam a listagem e consulta ao proprietário técnico, ao analista atribuído, ou aos perfis de Coordenação e Secretaria. O parâmetro `archived=true` retorna apenas processos arquivados; por padrão, listas e filas contêm apenas processos ativos.
+`PATCH /licenses/:id` não altera o status nem o número do processo. O Responsável Técnico pode editar os dados do próprio protocolo enquanto estiver em `PROTOCOLADO`; o Coordenador pode corrigir os dados administrativos e a validade de uma licença emitida. Quando dados impressos mudam, o PDF é regenerado para manter documento e registro consistentes.
+O arquivamento preserva anexos e histórico e registra a ação como tramitação. A restauração é reversível; nenhum endpoint geral remove permanentemente a licença. Tramitações administrativas também são adicionadas ao histórico com status anterior e novo iguais, preservando o fluxo automático de análise, vistoria e emissão.
 `PATCH /licenses/queue/:id/assignment` recebe `{ "analystId": "<id>" }`, valida que o usuário selecionado é um analista ativo e, de forma atômica, grava a atribuição e altera o status para `EM_ANDAMENTO`. O protocolo deixa de aparecer na fila após a operação.
 As rotas `/licenses/assigned` usam o ID do usuário autenticado pelo JWT e restringem listagem, detalhes e downloads aos protocolos atribuídos a esse analista.
 `POST /licenses/assigned/:id/opinions` recebe `requesterName`, `opinionDate` (`YYYY-MM-DD`), `conclusion` (`FAVORABLE`, `UNFAVORABLE` ou `CONDITIONAL`), `justification` e `observations`. A API deriva o analista do JWT, exige que o protocolo esteja atribuído a ele e em `EM_ANDAMENTO`, e grava o parecer, a tramitação e o próximo status na mesma transação: conclusão favorável segue para `VISTORIA`; condicionada ou desfavorável gera `NOTIFICACAO_PENDENCIAS`.
@@ -243,7 +253,7 @@ O número do processo é gerado pela API no formato `SIGLA-ANO-código`. São ac
 
 ## Banco de dados
 
-O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo, o responsável técnico e o analista atribuído; `LicenseDocument` guarda os metadados dos anexos; `TechnicalOpinion` e `LicenseTramitation` persistem pareceres e o histórico de tramitações; `LicenseIssuance` registra os dados e o arquivo da licença emitida.
+O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo, o responsável técnico, o analista atribuído e os dados de arquivamento; `LicenseDocument` guarda os metadados dos anexos; `TechnicalOpinion` e `LicenseTramitation` persistem pareceres e o histórico de tramitações; `LicenseIssuance` registra os dados e o arquivo da licença emitida.
 
 Comandos úteis:
 
@@ -276,16 +286,18 @@ Já implementado:
 - Transições automáticas após parecer, envio de documentos complementares e resultado de vistoria
 - Emissão persistida da licença, com PDF gerado, validade e acesso restrito ao responsável técnico
 - Upload e download protegido de anexos em armazenamento local
+- Listagem geral de licenças com escopo por perfil e filtro de arquivadas
+- Edição integrada à API, com status controlado pelo fluxo automático
+- Tramitações administrativas persistidas sem mudança manual de status
+- Arquivamento reversível com histórico, preservando licenças e anexos
 
 Ainda não implementado:
-- Edição e exclusão de licenças
-- Tramitações administrativas para transições de status e títulos/licenças emitidos
 - Validação completa dos payloads
 - Autorização por perfil para os demais módulos de negócio
 - Auditoria e logs estruturados
 - Refresh token e revogação de sessão
 
-O parecer técnico, as transições de status e a tramitação correspondente já são persistidos juntos. A emissão persistida da licença ainda é necessária após a aprovação da vistoria.
+O parecer técnico, as transições de status e a tramitação correspondente são persistidos juntos. Tramitações administrativas não alteram status; vistoria e emissão permanecem como ações que avançam o fluxo.
 
 ## Integração com o frontend
 
