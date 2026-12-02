@@ -205,14 +205,19 @@ Os campos `cpf`, `formacao`, `numeroRegistro` e `dataValidadeCadastro` são opci
 
 ### Protocolos de licença
 
-As rotas abaixo exigem `Authorization: Bearer <token>` e perfil `TECHNICAL_RESPONSIBLE`. O backend define o proprietário pelo token; não aceita um proprietário enviado pelo cliente.
+As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o proprietário pelo token; não aceita um proprietário enviado pelo cliente.
 
 | Método | Rota | Descrição |
 | ------ | ---- | --------- |
-| POST | `/licenses` | Criar protocolo |
-| GET | `/licenses/mine` | Listar os protocolos do usuário autenticado |
-| GET | `/licenses/mine/:id` | Consultar um protocolo próprio |
-| GET | `/licenses/mine/:id/documents/:documentId` | Baixar um anexo próprio |
+| POST | `/licenses` | Criar protocolo (`TECHNICAL_RESPONSIBLE`) |
+| GET | `/licenses/mine` | Listar os protocolos do usuário autenticado (`TECHNICAL_RESPONSIBLE`) |
+| GET | `/licenses/mine/:id` | Consultar um protocolo próprio (`TECHNICAL_RESPONSIBLE`) |
+| GET | `/licenses/mine/:id/documents/:documentId` | Baixar um anexo próprio (`TECHNICAL_RESPONSIBLE`) |
+| GET | `/licenses/queue` | Listar protocolos aguardando triagem (`COORDINATOR`) |
+| GET | `/licenses/queue/:id` | Consultar protocolo disponível na fila (`COORDINATOR`) |
+| GET | `/licenses/queue/:id/documents/:documentId` | Baixar anexo de protocolo disponível na fila (`COORDINATOR`) |
+
+A fila do Coordenador inclui apenas protocolos com status `PROTOCOLADO`. A consulta de detalhes e os downloads usam o mesmo critério, além de exigir o perfil `COORDINATOR`.
 
 `POST /licenses` usa `multipart/form-data`: o campo `metadata` contém um JSON com `activityId`, `activityName`, `licenseType`, `protocolDate` (`YYYY-MM-DD`), `description` e `documents` (metadados `categoryId`/`name` na mesma ordem dos arquivos). Cada anexo é enviado em um campo `documents`.
 
@@ -247,6 +252,7 @@ Já implementado:
 - Autorização por perfil no CRUD de usuários
 - Criação de protocolo de licença com número gerado no backend
 - Listagem e consulta de protocolos limitadas ao responsável técnico proprietário
+- Fila de triagem do Coordenador para protocolos ainda `PROTOCOLADO`
 - Upload e download protegido de anexos em armazenamento local
 
 Ainda não implementado:

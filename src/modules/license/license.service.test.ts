@@ -6,8 +6,11 @@ const { repository } = vi.hoisted(() => ({
   repository: {
     createProtocol: vi.fn(),
     findAllByOwner: vi.fn(),
+    findQueue: vi.fn(),
     findByIdAndOwner: vi.fn(),
+    findQueuedById: vi.fn(),
     findDocumentByIdAndOwner: vi.fn(),
+    findQueuedDocumentById: vi.fn(),
   },
 }));
 
@@ -53,10 +56,13 @@ describe("LicenseService", () => {
     vi.clearAllMocks();
     repository.createProtocol.mockResolvedValue({ id: "license-1" });
     repository.findAllByOwner.mockResolvedValue([]);
+    repository.findQueue.mockResolvedValue([]);
     repository.findByIdAndOwner.mockResolvedValue({ id: "license-1" });
+    repository.findQueuedById.mockResolvedValue({ id: "license-1" });
     repository.findDocumentByIdAndOwner.mockResolvedValue({
       id: "document-1",
     });
+    repository.findQueuedDocumentById.mockResolvedValue({ id: "document-1" });
     service = new LicenseService();
   });
 
@@ -102,6 +108,20 @@ describe("LicenseService", () => {
     await service.listMine("owner-1");
 
     expect(repository.findAllByOwner).toHaveBeenCalledWith("owner-1");
+  });
+
+  it("lists the coordinator queue and only resolves protocols still awaiting triage", async () => {
+    await service.listQueue();
+    expect(repository.findQueue).toHaveBeenCalledOnce();
+
+    repository.findQueuedById.mockResolvedValue(null);
+    await expect(service.findQueuedById("license-1")).rejects.toBeInstanceOf(
+      LicenseNotFoundError,
+    );
+    repository.findQueuedDocumentById.mockResolvedValue(null);
+    await expect(
+      service.findQueuedDocument("license-1", "document-1"),
+    ).rejects.toBeInstanceOf(LicenseNotFoundError);
   });
 
   it("reports protocols and documents that do not belong to the requested owner", async () => {

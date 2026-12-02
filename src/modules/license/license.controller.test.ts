@@ -5,8 +5,11 @@ const { service } = vi.hoisted(() => ({
   service: {
     createProtocol: vi.fn(),
     listMine: vi.fn(),
+    listQueue: vi.fn(),
     findMineById: vi.fn(),
+    findQueuedById: vi.fn(),
     findDocumentMine: vi.fn(),
+    findQueuedDocument: vi.fn(),
   },
 }));
 
@@ -79,7 +82,9 @@ describe("LicenseController", () => {
     vi.clearAllMocks();
     service.createProtocol.mockResolvedValue(licenseRecord);
     service.listMine.mockResolvedValue([licenseRecord]);
+    service.listQueue.mockResolvedValue([licenseRecord]);
     service.findMineById.mockResolvedValue(licenseRecord);
+    service.findQueuedById.mockResolvedValue(licenseRecord);
     controller = new LicenseController();
   });
 
@@ -171,6 +176,36 @@ describe("LicenseController", () => {
     expect(response.payload).toHaveLength(1);
   });
 
+  it("lists the coordinator queue for an authenticated coordinator", async () => {
+    const response = createResponse();
+
+    await controller.listQueue(
+      createRequest({ user: { id: "coordinator-1", role: "COORDINATOR" } }),
+      response,
+    );
+
+    expect(service.listQueue).toHaveBeenCalledOnce();
+    expect(response.statusCode).toBe(200);
+    expect(response.payload).toMatchObject([
+      {
+        id: "license-uuid",
+        processo: "SIGLA-2026-AB12CD34",
+        protocolOwnerName: "Ana Teipal",
+      },
+    ]);
+    expect(response.payload).not.toHaveProperty("[0].protocolOwnerEmail");
+    expect(response.payload).not.toHaveProperty("[0].protocolOwnerCpf");
+  });
+
+  it("does not list the coordinator queue without authentication", async () => {
+    const response = createResponse();
+
+    await controller.listQueue(createRequest(), response);
+
+    expect(response.statusCode).toBe(401);
+    expect(service.listQueue).not.toHaveBeenCalled();
+  });
+
   it("looks up protocols using the authenticated owner and route ID", async () => {
     const response = createResponse();
 
@@ -205,5 +240,21 @@ describe("LicenseController", () => {
     );
     expect(response.statusCode).toBe(404);
     expect(response.payload).toEqual({ error: "License not found" });
+  });
+
+  it("returns only protocols eligible for coordinator triage", async () => {
+    const response = createResponse();
+
+    await controller.findQueuedById(
+      createRequest({
+        user: { id: "coordinator-1", role: "COORDINATOR" },
+        params: { id: "license-uuid" },
+      }),
+      response,
+    );
+
+    expect(service.findQueuedById).toHaveBeenCalledWith("license-uuid");
+    expect(response.statusCode).toBe(200);
+    expect(response.payload).toMatchObject({ id: "license-uuid" });
   });
 });

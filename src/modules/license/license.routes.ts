@@ -11,6 +11,10 @@ const technicalResponsibleOnly = [
   authMiddleware,
   roleMiddleware(UserRole.TECHNICAL_RESPONSIBLE),
 ];
+const coordinatorOnly = [
+  authMiddleware,
+  roleMiddleware(UserRole.COORDINATOR),
+];
 
 routes.post(
   "/",
@@ -32,6 +36,21 @@ routes.get(
   "/mine/:id/documents/:documentId",
   ...technicalResponsibleOnly,
   controller.downloadDocument.bind(controller),
+);
+routes.get(
+  "/queue",
+  ...coordinatorOnly,
+  controller.listQueue.bind(controller),
+);
+routes.get(
+  "/queue/:id",
+  ...coordinatorOnly,
+  controller.findQueuedById.bind(controller),
+);
+routes.get(
+  "/queue/:id/documents/:documentId",
+  ...coordinatorOnly,
+  controller.downloadQueuedDocument.bind(controller),
 );
 
 export default routes;

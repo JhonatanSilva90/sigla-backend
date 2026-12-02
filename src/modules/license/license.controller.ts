@@ -66,7 +66,10 @@ function parseMetadata(value: unknown): CreateProtocolMetadata {
   };
 }
 
-function toProtocolDto(license: Awaited<ReturnType<LicenseService["findMineById"]>>) {
+function toProtocolDto(
+  license: Awaited<ReturnType<LicenseService["findMineById"]>>,
+  includeOwnerContact = true,
+) {
   const protocolDate = license.dataProtocolo.toISOString().slice(0, 10);
   return {
     id: license.id,
@@ -79,8 +82,10 @@ function toProtocolDto(license: Awaited<ReturnType<LicenseService["findMineById"
     descricao: license.descricao,
     protocolOwnerId: license.protocolOwnerId,
     protocolOwnerName: license.protocolOwner.name,
-    protocolOwnerEmail: license.protocolOwner.email,
-    protocolOwnerCpf: license.protocolOwner.cpf,
+    ...(includeOwnerContact && {
+      protocolOwnerEmail: license.protocolOwner.email,
+      protocolOwnerCpf: license.protocolOwner.cpf,
+    }),
     documentos: license.documentos.map((document) => ({
       id: document.id,
       categoryId: document.categoryId,
@@ -139,9 +144,24 @@ export class LicenseController {
 
     try {
       const licenses = await this.service.listMine(ownerId);
-      return res.status(200).json(licenses.map(toProtocolDto));
+      return res
+        .status(200)
+        .json(licenses.map((license) => toProtocolDto(license)));
     } catch (error) {
       return respondError(res, error, "list protocols");
+    }
+  }
+
+  async listQueue(req: Request, res: Response) {
+    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenses = await this.service.listQueue();
+      return res
+        .status(200)
+        .json(licenses.map((license) => toProtocolDto(license, false)));
+    } catch (error) {
+      return respondError(res, error, "list coordinator queue");
     }
   }
 
@@ -160,28 +180,65 @@ export class LicenseController {
     }
   }
 
-  async downloadDocument(req: Request, res: Response, next: NextFunction) {
-    const ownerId = req.user?.id;
-    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+  async findQueuedById(req: Request, res: Response) {
+    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
 
     try {
       const licenseId = Array.isArray(req.params.id)
         ? req.params.id[0]
         : req.params.id;
-      const documentId = Array.isArray(req.params.documentId)
-        ? req.params.documentId[0]
-        : req.params.documentId;
-      const document = await this.service.findDocumentMine(
-        licenseId,
-        documentId,
-        ownerId,
-      );
+      const license = await this.service.findQueuedById(licenseId);
+      return res.status(200).json(toProtocolDto(license, false));
+    } catch (error) {
+      return respondError(res, error, "find queued protocol");
+    }
+  }
+
+  async downloadDocument(req: Request, res: Response, next: NextFunction) {
+    const ownerId = req.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+
+    const licenseId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const documentId = Array.isArray(req.params.documentId)
+      ? req.params.documentId[0]
+      : req.params.documentId;
+    return this.downloadFile(
+      res,
+      next,
+      () => this.service.findDocumentMine(licenseId, documentId, ownerId),
+    );
+  }
+
+  async downloadQueuedDocument(req: Request, res: Response, next: NextFunction) {
+    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    const licenseId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const documentId = Array.isArray(req.params.documentId)
+      ? req.params.documentId[0]
+      : req.params.documentId;
+    return this.downloadFile(
+      res,
+      next,
+      () => this.service.findQueuedDocument(licenseId, documentId),
+    );
+  }
+
+  private async downloadFile(
+    res: Response,
+    next: NextFunction,
+    findDocument: () => ReturnType<LicenseService["findDocumentMine"]>,
+  ) {
+    try {
+      const document = await findDocument();
       const filePath = path.resolve(licenseUploadDirectory, document.storageKey);
       const directoryPrefix = `${licenseUploadDirectory}${path.sep}`;
       if (!filePath.startsWith(directoryPrefix)) {
         return res.status(404).json({ error: "License not found" });
       }
-
       await access(filePath);
       res.setHeader("X-Content-Type-Options", "nosniff");
       return res.download(filePath, path.basename(document.originalName), (error) => {

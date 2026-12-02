@@ -1,4 +1,8 @@
-import { Prisma, type LicenseDocument } from "@prisma/client";
+import {
+  LicenseStatus,
+  Prisma,
+  type LicenseDocument,
+} from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import type { CreateProtocolMetadata } from "./license.types";
 
@@ -55,12 +59,27 @@ export class LicenseRepository {
     });
   }
 
+  async findQueue(): Promise<LicenseRecord[]> {
+    return prisma.license.findMany({
+      where: { status: LicenseStatus.PROTOCOLADO },
+      include: licenseRelations,
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
   async findByIdAndOwner(
     id: string,
     ownerId: string,
   ): Promise<LicenseRecord | null> {
     return prisma.license.findFirst({
       where: { id, protocolOwnerId: ownerId },
+      include: licenseRelations,
+    });
+  }
+
+  async findQueuedById(id: string): Promise<LicenseRecord | null> {
+    return prisma.license.findFirst({
+      where: { id, status: LicenseStatus.PROTOCOLADO },
       include: licenseRelations,
     });
   }
@@ -75,6 +94,19 @@ export class LicenseRepository {
         id: documentId,
         licenseId,
         license: { protocolOwnerId: ownerId },
+      },
+    });
+  }
+
+  async findQueuedDocumentById(
+    licenseId: string,
+    documentId: string,
+  ): Promise<LicenseDocument | null> {
+    return prisma.licenseDocument.findFirst({
+      where: {
+        id: documentId,
+        licenseId,
+        license: { status: LicenseStatus.PROTOCOLADO },
       },
     });
   }

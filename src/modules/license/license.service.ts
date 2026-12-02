@@ -89,8 +89,18 @@ export class LicenseService {
     return this.repository.findAllByOwner(ownerId);
   }
 
+  async listQueue() {
+    return this.repository.findQueue();
+  }
+
   async findMineById(id: string, ownerId: string) {
     const license = await this.repository.findByIdAndOwner(id, ownerId);
+    if (!license) throw new LicenseNotFoundError();
+    return license;
+  }
+
+  async findQueuedById(id: string) {
+    const license = await this.repository.findQueuedById(id);
     if (!license) throw new LicenseNotFoundError();
     return license;
   }
@@ -104,6 +114,15 @@ export class LicenseService {
       licenseId,
       documentId,
       ownerId,
+    );
+    if (!document) throw new LicenseNotFoundError();
+    return document;
+  }
+
+  async findQueuedDocument(licenseId: string, documentId: string) {
+    const document = await this.repository.findQueuedDocumentById(
+      licenseId,
+      documentId,
     );
     if (!document) throw new LicenseNotFoundError();
     return document;
