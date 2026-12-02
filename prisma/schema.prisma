@@ -22,6 +22,8 @@ model User {
   updatedAt             DateTime @updatedAt
   licenses              License[] @relation("ProtocolOwner")
   assignedLicenses      License[] @relation("AssignedAnalyst")
+  technicalOpinions     TechnicalOpinion[]
+  authoredTramitations  LicenseTramitation[] @relation("TramitationActor")
 }
 
 model License {
@@ -40,6 +42,8 @@ model License {
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
   documentos         LicenseDocument[]
+  technicalOpinions  TechnicalOpinion[]
+  tramitations       LicenseTramitation[]
 
   @@index([protocolOwnerId, createdAt])
   @@index([assignedAnalystId])
@@ -60,6 +64,38 @@ model LicenseDocument {
   @@index([licenseId])
 }
 
+model TechnicalOpinion {
+  id            String            @id @default(uuid())
+  licenseId     String
+  analystId     String
+  requesterName String
+  opinionDate   DateTime          @db.Date
+  conclusion    OpinionConclusion
+  justification String            @db.Text
+  observations  String            @default("") @db.Text
+  createdAt     DateTime          @default(now())
+  license       License           @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  analyst       User              @relation(fields: [analystId], references: [id], onDelete: Restrict)
+
+  @@index([licenseId, createdAt])
+  @@index([analystId, createdAt])
+}
+
+model LicenseTramitation {
+  id          String   @id @default(uuid())
+  licenseId   String
+  actorId     String
+  data        DateTime @db.Date
+  descricao   String   @db.Text
+  orgao       String
+  createdAt   DateTime @default(now())
+  license     License  @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  actor       User     @relation("TramitationActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([licenseId, createdAt])
+  @@index([actorId, createdAt])
+}
+
 enum UserRole {
   SECRETARY
   COORDINATOR
@@ -76,4 +112,10 @@ enum LicenseStatus {
   NOTIFICACAO_PENDENCIAS
   VISTORIA
   A_VENCER
+}
+
+enum OpinionConclusion {
+  FAVORABLE
+  UNFAVORABLE
+  CONDITIONAL
 }

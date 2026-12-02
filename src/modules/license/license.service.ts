@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Express } from "express";
+import { OpinionConclusion } from "@prisma/client";
 import path from "node:path";
 import {
   LicenseConflictError,
@@ -7,12 +8,56 @@ import {
   LicenseNotFoundError,
 } from "./license.errors";
 import { LicenseRepository } from "./license.repository";
-import type { CreateProtocolMetadata } from "./license.types";
+import type {
+  CreateProtocolMetadata,
+  CreateTechnicalOpinionInput,
+} from "./license.types";
 
 function isValidDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isOpinionConclusion(value: unknown): value is OpinionConclusion {
+  return Object.values(OpinionConclusion).some((conclusion) => conclusion === value);
+}
+
+function validateTechnicalOpinion(value: unknown): CreateTechnicalOpinionInput {
+  if (!isRecord(value)) {
+    throw new LicenseInputError("Technical opinion data is invalid");
+  }
+
+  const { requesterName, opinionDate, conclusion, justification } = value;
+  const observations = value.observations ?? "";
+
+  if (
+    typeof requesterName !== "string" ||
+    !requesterName.trim() ||
+    requesterName.length > 200 ||
+    typeof opinionDate !== "string" ||
+    !isValidDate(opinionDate) ||
+    !isOpinionConclusion(conclusion) ||
+    typeof justification !== "string" ||
+    !justification.trim() ||
+    justification.length > 10000 ||
+    typeof observations !== "string" ||
+    observations.length > 5000
+  ) {
+    throw new LicenseInputError("Technical opinion data is invalid");
+  }
+
+  return {
+    requesterName: requesterName.trim(),
+    opinionDate,
+    conclusion,
+    justification: justification.trim(),
+    observations: observations.trim(),
+  };
 }
 
 function validateProtocol(
@@ -120,6 +165,21 @@ export class LicenseService {
     );
     if (!license) throw new LicenseNotFoundError();
     return license;
+  }
+
+  async createTechnicalOpinion(
+    licenseId: string,
+    analystId: string,
+    input: unknown,
+  ) {
+    const data = validateTechnicalOpinion(input);
+    const opinion = await this.repository.createTechnicalOpinion(
+      licenseId,
+      analystId,
+      data,
+    );
+    if (!opinion) throw new LicenseNotFoundError();
+    return opinion;
   }
 
   async findDocumentMine(

@@ -100,6 +100,43 @@ function toProtocolDto(
       tipo: document.mimeType,
       dataUpload: document.createdAt.toISOString(),
     })),
+    pareceresTecnicos: license.technicalOpinions.map((opinion) => ({
+      id: opinion.id,
+      analystId: opinion.analystId,
+      analystName: opinion.analyst.name,
+      requesterName: opinion.requesterName,
+      opinionDate: opinion.opinionDate.toISOString().slice(0, 10),
+      conclusion: opinion.conclusion,
+      justification: opinion.justification,
+      observations: opinion.observations,
+      createdAt: opinion.createdAt.toISOString(),
+    })),
+    tramitacoes: license.tramitations.map((tramitation) => ({
+      data: tramitation.data.toISOString().slice(0, 10),
+      descricao: tramitation.descricao,
+      orgao: tramitation.orgao,
+      actorName: tramitation.actor.name,
+      createdAt: tramitation.createdAt.toISOString(),
+    })),
+  };
+}
+
+function toTechnicalOpinionDto(
+  opinion: Awaited<ReturnType<LicenseService["createTechnicalOpinion"]>>,
+) {
+  return {
+    id: opinion.id,
+    licenseId: opinion.licenseId,
+    analystId: opinion.analystId,
+    analystName: opinion.analyst.name,
+    technicalResponsibleId: opinion.license.protocolOwnerId,
+    technicalResponsibleName: opinion.license.protocolOwner.name,
+    requesterName: opinion.requesterName,
+    opinionDate: opinion.opinionDate.toISOString().slice(0, 10),
+    conclusion: opinion.conclusion,
+    justification: opinion.justification,
+    observations: opinion.observations,
+    createdAt: opinion.createdAt.toISOString(),
   };
 }
 
@@ -233,6 +270,25 @@ export class LicenseController {
       return res.status(200).json(toProtocolDto(license, false));
     } catch (error) {
       return respondError(res, error, "find assigned protocol");
+    }
+  }
+
+  async createTechnicalOpinion(req: Request, res: Response) {
+    const analystId = req.user?.id;
+    if (!analystId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const opinion = await this.service.createTechnicalOpinion(
+        licenseId,
+        analystId,
+        req.body,
+      );
+      return res.status(201).json(toTechnicalOpinionDto(opinion));
+    } catch (error) {
+      return respondError(res, error, "create a technical opinion");
     }
   }
 

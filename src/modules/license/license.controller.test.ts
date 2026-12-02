@@ -14,6 +14,7 @@ const { service } = vi.hoisted(() => ({
     findQueuedDocument: vi.fn(),
     findAssignedDocument: vi.fn(),
     assignAnalyst: vi.fn(),
+    createTechnicalOpinion: vi.fn(),
   },
 }));
 
@@ -56,6 +57,10 @@ const licenseRecord = {
       createdAt: new Date("2026-12-01T12:00:00.000Z"),
     },
   ],
+  assignedAnalystId: null,
+  assignedAnalyst: null,
+  technicalOpinions: [],
+  tramitations: [],
 };
 
 function createRequest(overrides: Record<string, unknown> = {}) {
@@ -95,6 +100,22 @@ describe("LicenseController", () => {
     service.findAssignedById.mockResolvedValue(licenseRecord);
     service.findMineById.mockResolvedValue(licenseRecord);
     service.findQueuedById.mockResolvedValue(licenseRecord);
+    service.createTechnicalOpinion.mockResolvedValue({
+      id: "opinion-1",
+      licenseId: "license-uuid",
+      analystId: "analyst-1",
+      analyst: { id: "analyst-1", name: "Analista" },
+      license: {
+        protocolOwnerId: "owner-1",
+        protocolOwner: { id: "owner-1", name: "Ana Teipal" },
+      },
+      requesterName: "Requerente",
+      opinionDate: new Date("2026-12-10T00:00:00.000Z"),
+      conclusion: "FAVORABLE",
+      justification: "Atende aos requisitos.",
+      observations: "",
+      createdAt: new Date("2026-12-10T12:00:00.000Z"),
+    });
     service.assignAnalyst.mockResolvedValue({
       ...licenseRecord,
       assignedAnalystId: "analyst-1",
@@ -343,6 +364,40 @@ describe("LicenseController", () => {
     expect(response.payload).toMatchObject({
       id: "license-uuid",
       protocolOwnerName: "Ana Teipal",
+    });
+  });
+
+  it("creates an opinion using the authenticated analyst rather than a body-supplied ID", async () => {
+    const response = createResponse();
+    const body = {
+      requesterName: "Requerente",
+      opinionDate: "2026-12-10",
+      conclusion: "FAVORABLE",
+      justification: "Atende aos requisitos.",
+      observations: "",
+      analystId: "spoofed-analyst",
+    };
+
+    await controller.createTechnicalOpinion(
+      createRequest({
+        user: { id: "analyst-1", role: "ANALYST" },
+        params: { id: "license-uuid" },
+        body,
+      }),
+      response,
+    );
+
+    expect(service.createTechnicalOpinion).toHaveBeenCalledWith(
+      "license-uuid",
+      "analyst-1",
+      body,
+    );
+    expect(response.statusCode).toBe(201);
+    expect(response.payload).toMatchObject({
+      id: "opinion-1",
+      analystId: "analyst-1",
+      technicalResponsibleId: "owner-1",
+      opinionDate: "2026-12-10",
     });
   });
 

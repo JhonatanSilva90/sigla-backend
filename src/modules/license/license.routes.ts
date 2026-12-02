@@ -68,6 +68,11 @@ routes.get(
   ...analystOnly,
   controller.findAssignedById.bind(controller),
 );
+routes.post(
+  "/assigned/:id/opinions",
+  ...analystOnly,
+  controller.createTechnicalOpinion.bind(controller),
+);
 routes.get(
   "/assigned/:id/documents/:documentId",
   ...analystOnly,

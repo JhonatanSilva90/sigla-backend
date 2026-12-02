@@ -219,11 +219,13 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | GET | `/licenses/queue/:id/documents/:documentId` | Baixar anexo de protocolo disponível na fila (`COORDINATOR`) |
 | GET | `/licenses/assigned` | Listar protocolos atribuídos ao usuário autenticado (`ANALYST`) |
 | GET | `/licenses/assigned/:id` | Consultar protocolo atribuído ao usuário autenticado (`ANALYST`) |
+| POST | `/licenses/assigned/:id/opinions` | Registrar parecer técnico no protocolo atribuído (`ANALYST`) |
 | GET | `/licenses/assigned/:id/documents/:documentId` | Baixar anexo de protocolo atribuído (`ANALYST`) |
 
 A fila do Coordenador inclui apenas protocolos com status `PROTOCOLADO`. A consulta de detalhes e os downloads usam o mesmo critério, além de exigir o perfil `COORDINATOR`.
 `PATCH /licenses/queue/:id/assignment` recebe `{ "analystId": "<id>" }`, valida que o usuário selecionado é um analista ativo e, de forma atômica, grava a atribuição e altera o status para `EM_ANDAMENTO`. O protocolo deixa de aparecer na fila após a operação.
 As rotas `/licenses/assigned` usam o ID do usuário autenticado pelo JWT e restringem listagem, detalhes e downloads aos protocolos atribuídos a esse analista.
+`POST /licenses/assigned/:id/opinions` recebe `requesterName`, `opinionDate` (`YYYY-MM-DD`), `conclusion` (`FAVORABLE`, `UNFAVORABLE` ou `CONDITIONAL`), `justification` e `observations`. A API deriva o analista do JWT, exige que o protocolo esteja atribuído a ele e em `EM_ANDAMENTO`, e grava o parecer e a tramitação na mesma transação. O status do protocolo não muda; detalhes do protocolo incluem os pareceres e tramitações persistidos.
 
 `POST /licenses` usa `multipart/form-data`: o campo `metadata` contém um JSON com `activityId`, `activityName`, `licenseType`, `protocolDate` (`YYYY-MM-DD`), `description` e `documents` (metadados `categoryId`/`name` na mesma ordem dos arquivos). Cada anexo é enviado em um campo `documents`.
 
@@ -231,7 +233,7 @@ O número do processo é gerado pela API no formato `SIGLA-ANO-código`. São ac
 
 ## Banco de dados
 
-O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo, o responsável técnico e o analista atribuído; `LicenseDocument` guarda os metadados dos anexos.
+O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo, o responsável técnico e o analista atribuído; `LicenseDocument` guarda os metadados dos anexos; `TechnicalOpinion` e `LicenseTramitation` persistem pareceres e o histórico de tramitações.
 
 Comandos úteis:
 

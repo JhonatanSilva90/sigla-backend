@@ -5,7 +5,10 @@ import {
   type LicenseDocument,
 } from "@prisma/client";
 import { prisma } from "../../config/prisma";
-import type { CreateProtocolMetadata } from "./license.types";
+import type {
+  CreateProtocolMetadata,
+  CreateTechnicalOpinionInput,
+} from "./license.types";
 
 const licenseRelations = {
   protocolOwner: {
@@ -23,10 +26,40 @@ const licenseRelations = {
       name: true,
     },
   },
+  technicalOpinions: {
+    orderBy: { createdAt: "desc" },
+    include: {
+      analyst: {
+        select: { id: true, name: true },
+      },
+    },
+  },
+  tramitations: {
+    orderBy: { createdAt: "asc" },
+    include: {
+      actor: {
+        select: { id: true, name: true },
+      },
+    },
+  },
 } satisfies Prisma.LicenseInclude;
 
 export type LicenseRecord = Prisma.LicenseGetPayload<{
   include: typeof licenseRelations;
+}>;
+
+const technicalOpinionRelations = {
+  analyst: { select: { id: true, name: true } },
+  license: {
+    select: {
+      protocolOwnerId: true,
+      protocolOwner: { select: { id: true, name: true } },
+    },
+  },
+} satisfies Prisma.TechnicalOpinionInclude;
+
+export type TechnicalOpinionRecord = Prisma.TechnicalOpinionGetPayload<{
+  include: typeof technicalOpinionRelations;
 }>;
 
 export class LicenseRepository {
@@ -141,6 +174,56 @@ export class LicenseRepository {
     return prisma.license.findFirst({
       where: { id, assignedAnalystId: analystId },
       include: licenseRelations,
+    });
+  }
+
+  async createTechnicalOpinion(
+    licenseId: string,
+    analystId: string,
+    data: CreateTechnicalOpinionInput,
+  ): Promise<TechnicalOpinionRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const license = await transaction.license.findFirst({
+        where: {
+          id: licenseId,
+          assignedAnalystId: analystId,
+          status: LicenseStatus.EM_ANDAMENTO,
+        },
+        select: { id: true },
+      });
+
+      if (!license) return null;
+
+      const opinion = await transaction.technicalOpinion.create({
+        data: {
+          licenseId,
+          analystId,
+          requesterName: data.requesterName,
+          opinionDate: new Date(`${data.opinionDate}T00:00:00.000Z`),
+          conclusion: data.conclusion,
+          justification: data.justification,
+          observations: data.observations,
+        },
+        include: technicalOpinionRelations,
+      });
+
+      const conclusionLabel = {
+        FAVORABLE: "Favorável",
+        UNFAVORABLE: "Desfavorável",
+        CONDITIONAL: "Condicionado",
+      }[data.conclusion];
+
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId,
+          actorId: analystId,
+          data: new Date(`${data.opinionDate}T00:00:00.000Z`),
+          descricao: `Parecer técnico registrado: ${conclusionLabel}.`,
+          orgao: "Análise Técnica",
+        },
+      });
+
+      return opinion;
     });
   }
 

@@ -1,3 +1,5 @@
+import type { OpinionConclusion } from "@prisma/client";
+
 export interface ProtocolDocumentMetadata {
   categoryId: string;
   name: string;
@@ -10,4 +12,12 @@ export interface CreateProtocolMetadata {
   protocolDate: string;
   description: string;
   documents: ProtocolDocumentMetadata[];
+}
+
+export interface CreateTechnicalOpinionInput {
+  requesterName: string;
+  opinionDate: string;
+  conclusion: OpinionConclusion;
+  justification: string;
+  observations: string;
 }

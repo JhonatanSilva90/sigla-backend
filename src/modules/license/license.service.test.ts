@@ -16,6 +16,7 @@ const { repository } = vi.hoisted(() => ({
     findQueuedDocumentById: vi.fn(),
     findActiveAnalyst: vi.fn(),
     assignAnalystToQueuedLicense: vi.fn(),
+    createTechnicalOpinion: vi.fn(),
   },
 }));
 
@@ -83,6 +84,7 @@ describe("LicenseService", () => {
       id: "license-1",
       status: "EM_ANDAMENTO",
     });
+    repository.createTechnicalOpinion.mockResolvedValue({ id: "opinion-1" });
     service = new LicenseService();
   });
 
@@ -192,6 +194,62 @@ describe("LicenseService", () => {
     await expect(
       service.assignAnalyst("license-1", "analyst-1"),
     ).rejects.toThrow("Protocol is no longer awaiting triage");
+  });
+
+  it("validates and stores a technical opinion for the authenticated analyst", async () => {
+    const input = {
+      requesterName: "  Requerente  ",
+      opinionDate: "2026-12-10",
+      conclusion: "FAVORABLE",
+      justification: "  Atende aos requisitos.  ",
+      observations: "  Sem ressalvas.  ",
+    };
+
+    await service.createTechnicalOpinion("license-1", "analyst-1", input);
+
+    expect(repository.createTechnicalOpinion).toHaveBeenCalledWith(
+      "license-1",
+      "analyst-1",
+      {
+        requesterName: "Requerente",
+        opinionDate: "2026-12-10",
+        conclusion: "FAVORABLE",
+        justification: "Atende aos requisitos.",
+        observations: "Sem ressalvas.",
+      },
+    );
+  });
+
+  it("rejects malformed technical opinions and protocols not assigned to the analyst", async () => {
+    await expect(
+      service.createTechnicalOpinion("license-1", "analyst-1", {
+        requesterName: "Requerente",
+        opinionDate: "2026-02-30",
+        conclusion: "FAVORABLE",
+        justification: "Justificativa",
+      }),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+
+    await expect(
+      service.createTechnicalOpinion("license-1", "analyst-1", {
+        requesterName: "Requerente",
+        opinionDate: "2026-12-10",
+        conclusion: "UNKNOWN",
+        justification: "Justificativa",
+      }),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+
+    expect(repository.createTechnicalOpinion).not.toHaveBeenCalled();
+
+    repository.createTechnicalOpinion.mockResolvedValue(null);
+    await expect(
+      service.createTechnicalOpinion("license-1", "other-analyst", {
+        requesterName: "Requerente",
+        opinionDate: "2026-12-10",
+        conclusion: "FAVORABLE",
+        justification: "Justificativa",
+      }),
+    ).rejects.toBeInstanceOf(LicenseNotFoundError);
   });
 
   it("reports protocols and documents that do not belong to the requested owner", async () => {
