@@ -267,11 +267,13 @@ Já implementado:
 
 Ainda não implementado:
 - Edição e exclusão de licenças
-- Tramitações, pareceres e títulos emitidos
+- Tramitações administrativas para transições de status e títulos/licenças emitidos
 - Validação completa dos payloads
 - Autorização por perfil para os demais módulos de negócio
 - Auditoria e logs estruturados
 - Refresh token e revogação de sessão
+
+O parecer técnico e sua tramitação de registro já são persistidos juntos. A conclusão do parecer ainda não altera o status do protocolo; as transições administrativas e a emissão de títulos permanecem pendentes.
 
 ## Integração com o frontend
 
