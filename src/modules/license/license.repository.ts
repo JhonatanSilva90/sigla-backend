@@ -1,6 +1,7 @@
 import {
   LicenseStatus,
   Prisma,
+  UserRole,
   type LicenseDocument,
 } from "@prisma/client";
 import { prisma } from "../../config/prisma";
@@ -16,6 +17,12 @@ const licenseRelations = {
     },
   },
   documentos: true,
+  assignedAnalyst: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
 } satisfies Prisma.LicenseInclude;
 
 export type LicenseRecord = Prisma.LicenseGetPayload<{
@@ -64,6 +71,39 @@ export class LicenseRepository {
       where: { status: LicenseStatus.PROTOCOLADO },
       include: licenseRelations,
       orderBy: { createdAt: "desc" },
+    });
+  }
+
+  async findActiveAnalyst(
+    analystId: string,
+  ): Promise<{ id: string; name: string } | null> {
+    return prisma.user.findFirst({
+      where: {
+        id: analystId,
+        role: UserRole.ANALYST,
+        active: true,
+      },
+      select: { id: true, name: true },
+    });
+  }
+
+  async assignAnalystToQueuedLicense(
+    licenseId: string,
+    analystId: string,
+  ): Promise<LicenseRecord | null> {
+    const result = await prisma.license.updateMany({
+      where: { id: licenseId, status: LicenseStatus.PROTOCOLADO },
+      data: {
+        assignedAnalystId: analystId,
+        status: LicenseStatus.EM_ANDAMENTO,
+      },
+    });
+
+    if (result.count === 0) return null;
+
+    return prisma.license.findUnique({
+      where: { id: licenseId },
+      include: licenseRelations,
     });
   }
 

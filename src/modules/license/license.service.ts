@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Express } from "express";
 import path from "node:path";
-import { LicenseInputError, LicenseNotFoundError } from "./license.errors";
+import {
+  LicenseConflictError,
+  LicenseInputError,
+  LicenseNotFoundError,
+} from "./license.errors";
 import { LicenseRepository } from "./license.repository";
 import type { CreateProtocolMetadata } from "./license.types";
 
@@ -126,5 +130,24 @@ export class LicenseService {
     );
     if (!document) throw new LicenseNotFoundError();
     return document;
+  }
+
+  async assignAnalyst(licenseId: string, analystId: unknown) {
+    if (typeof analystId !== "string" || !analystId.trim()) {
+      throw new LicenseInputError("A valid analyst ID is required");
+    }
+
+    const analyst = await this.repository.findActiveAnalyst(analystId);
+    if (!analyst) {
+      throw new LicenseInputError("Selected user is not an active analyst");
+    }
+
+    const license = await this.repository.assignAnalystToQueuedLicense(
+      licenseId,
+      analyst.id,
+    );
+    if (!license) throw new LicenseConflictError();
+
+    return license;
   }
 }

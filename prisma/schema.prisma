@@ -21,6 +21,7 @@ model User {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
   licenses              License[] @relation("ProtocolOwner")
+  assignedLicenses      License[] @relation("AssignedAnalyst")
 }
 
 model License {
@@ -34,11 +35,14 @@ model License {
   descricao          String        @default("")
   protocolOwnerId    String
   protocolOwner      User          @relation("ProtocolOwner", fields: [protocolOwnerId], references: [id], onDelete: Restrict)
+  assignedAnalystId  String?
+  assignedAnalyst    User?         @relation("AssignedAnalyst", fields: [assignedAnalystId], references: [id], onDelete: Restrict)
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
   documentos         LicenseDocument[]
 
   @@index([protocolOwnerId, createdAt])
+  @@index([assignedAnalystId])
 }
 
 model LicenseDocument {

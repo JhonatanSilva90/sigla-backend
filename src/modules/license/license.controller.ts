@@ -1,7 +1,11 @@
 import { access, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
-import { LicenseInputError, LicenseNotFoundError } from "./license.errors";
+import {
+  LicenseConflictError,
+  LicenseInputError,
+  LicenseNotFoundError,
+} from "./license.errors";
 import { LicenseService } from "./license.service";
 import { licenseUploadDirectory } from "./license.upload";
 import type {
@@ -82,6 +86,8 @@ function toProtocolDto(
     descricao: license.descricao,
     protocolOwnerId: license.protocolOwnerId,
     protocolOwnerName: license.protocolOwner.name,
+    assignedAnalystId: license.assignedAnalystId,
+    assignedAnalystName: license.assignedAnalyst?.name ?? null,
     ...(includeOwnerContact && {
       protocolOwnerEmail: license.protocolOwner.email,
       protocolOwnerCpf: license.protocolOwner.cpf,
@@ -104,6 +110,10 @@ function respondError(response: Response, error: unknown, operation: string) {
 
   if (error instanceof LicenseNotFoundError) {
     return response.status(404).json({ error: error.message });
+  }
+
+  if (error instanceof LicenseConflictError) {
+    return response.status(409).json({ error: error.message });
   }
 
   console.error(`Failed to ${operation}`, error);
@@ -191,6 +201,23 @@ export class LicenseController {
       return res.status(200).json(toProtocolDto(license, false));
     } catch (error) {
       return respondError(res, error, "find queued protocol");
+    }
+  }
+
+  async assignAnalyst(req: Request, res: Response) {
+    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.assignAnalyst(
+        licenseId,
+        req.body?.analystId,
+      );
+      return res.status(200).json(toProtocolDto(license, false));
+    } catch (error) {
+      return respondError(res, error, "assign analyst to protocol");
     }
   }
 

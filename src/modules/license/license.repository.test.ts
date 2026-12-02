@@ -5,7 +5,10 @@ const { prismaMock } = vi.hoisted(() => ({
     license: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
+      updateMany: vi.fn(),
+      findUnique: vi.fn(),
     },
+    user: { findFirst: vi.fn() },
     licenseDocument: {
       findFirst: vi.fn(),
     },
@@ -24,6 +27,9 @@ describe("LicenseRepository coordinator queue", () => {
     vi.clearAllMocks();
     prismaMock.license.findMany.mockResolvedValue([]);
     prismaMock.license.findFirst.mockResolvedValue(null);
+    prismaMock.license.updateMany.mockResolvedValue({ count: 0 });
+    prismaMock.license.findUnique.mockResolvedValue(null);
+    prismaMock.user.findFirst.mockResolvedValue(null);
     prismaMock.licenseDocument.findFirst.mockResolvedValue(null);
     repository = new LicenseRepository();
   });
@@ -57,5 +63,44 @@ describe("LicenseRepository coordinator queue", () => {
         },
       }),
     );
+  });
+
+  it("only selects active analysts", async () => {
+    await repository.findActiveAnalyst("analyst-1");
+
+    expect(prismaMock.user.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: "analyst-1",
+        role: "ANALYST",
+        active: true,
+      },
+      select: { id: true, name: true },
+    });
+  });
+
+  it("atomically assigns an analyst and advances a queued protocol", async () => {
+    prismaMock.license.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.license.findUnique.mockResolvedValue({ id: "license-1" });
+
+    await repository.assignAnalystToQueuedLicense("license-1", "analyst-1");
+
+    expect(prismaMock.license.updateMany).toHaveBeenCalledWith({
+      where: { id: "license-1", status: LicenseStatus.PROTOCOLADO },
+      data: {
+        assignedAnalystId: "analyst-1",
+        status: LicenseStatus.EM_ANDAMENTO,
+      },
+    });
+    expect(prismaMock.license.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "license-1" } }),
+    );
+  });
+
+  it("does not return a protocol if it was already moved out of the queue", async () => {
+    await expect(
+      repository.assignAnalystToQueuedLicense("license-1", "analyst-1"),
+    ).resolves.toBeNull();
+
+    expect(prismaMock.license.findUnique).not.toHaveBeenCalled();
   });
 });

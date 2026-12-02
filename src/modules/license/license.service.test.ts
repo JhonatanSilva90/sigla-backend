@@ -11,6 +11,8 @@ const { repository } = vi.hoisted(() => ({
     findQueuedById: vi.fn(),
     findDocumentByIdAndOwner: vi.fn(),
     findQueuedDocumentById: vi.fn(),
+    findActiveAnalyst: vi.fn(),
+    assignAnalystToQueuedLicense: vi.fn(),
   },
 }));
 
@@ -63,6 +65,14 @@ describe("LicenseService", () => {
       id: "document-1",
     });
     repository.findQueuedDocumentById.mockResolvedValue({ id: "document-1" });
+    repository.findActiveAnalyst.mockResolvedValue({
+      id: "analyst-1",
+      name: "Analista",
+    });
+    repository.assignAnalystToQueuedLicense.mockResolvedValue({
+      id: "license-1",
+      status: "EM_ANDAMENTO",
+    });
     service = new LicenseService();
   });
 
@@ -122,6 +132,35 @@ describe("LicenseService", () => {
     await expect(
       service.findQueuedDocument("license-1", "document-1"),
     ).rejects.toBeInstanceOf(LicenseNotFoundError);
+  });
+
+  it("assigns an active analyst and rejects invalid analysts or protocols outside the queue", async () => {
+    await service.assignAnalyst("license-1", "analyst-1");
+
+    expect(repository.findActiveAnalyst).toHaveBeenCalledWith("analyst-1");
+    expect(repository.assignAnalystToQueuedLicense).toHaveBeenCalledWith(
+      "license-1",
+      "analyst-1",
+    );
+
+    await expect(service.assignAnalyst("license-1", "  ")).rejects.toBeInstanceOf(
+      LicenseInputError,
+    );
+    expect(repository.findActiveAnalyst).toHaveBeenCalledTimes(1);
+
+    repository.findActiveAnalyst.mockResolvedValue(null);
+    await expect(
+      service.assignAnalyst("license-1", "inactive-analyst"),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+
+    repository.findActiveAnalyst.mockResolvedValue({
+      id: "analyst-1",
+      name: "Analista",
+    });
+    repository.assignAnalystToQueuedLicense.mockResolvedValue(null);
+    await expect(
+      service.assignAnalyst("license-1", "analyst-1"),
+    ).rejects.toThrow("Protocol is no longer awaiting triage");
   });
 
   it("reports protocols and documents that do not belong to the requested owner", async () => {

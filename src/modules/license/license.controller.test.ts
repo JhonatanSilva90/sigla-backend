@@ -10,6 +10,7 @@ const { service } = vi.hoisted(() => ({
     findQueuedById: vi.fn(),
     findDocumentMine: vi.fn(),
     findQueuedDocument: vi.fn(),
+    assignAnalyst: vi.fn(),
   },
 }));
 
@@ -22,7 +23,11 @@ vi.mock("./license.service", () => ({
 }));
 
 import { LicenseController } from "./license.controller";
-import { LicenseNotFoundError } from "./license.errors";
+import {
+  LicenseConflictError,
+  LicenseInputError,
+  LicenseNotFoundError,
+} from "./license.errors";
 
 const licenseRecord = {
   id: "license-uuid",
@@ -85,6 +90,12 @@ describe("LicenseController", () => {
     service.listQueue.mockResolvedValue([licenseRecord]);
     service.findMineById.mockResolvedValue(licenseRecord);
     service.findQueuedById.mockResolvedValue(licenseRecord);
+    service.assignAnalyst.mockResolvedValue({
+      ...licenseRecord,
+      assignedAnalystId: "analyst-1",
+      assignedAnalyst: { id: "analyst-1", name: "Analista" },
+      status: "EM_ANDAMENTO",
+    });
     controller = new LicenseController();
   });
 
@@ -256,5 +267,69 @@ describe("LicenseController", () => {
     expect(service.findQueuedById).toHaveBeenCalledWith("license-uuid");
     expect(response.statusCode).toBe(200);
     expect(response.payload).toMatchObject({ id: "license-uuid" });
+  });
+
+  it("assigns an analyst from the request and returns the advanced protocol", async () => {
+    const response = createResponse();
+
+    await controller.assignAnalyst(
+      createRequest({
+        user: { id: "coordinator-1", role: "COORDINATOR" },
+        params: { id: "license-uuid" },
+        body: { analystId: "analyst-1" },
+      }),
+      response,
+    );
+
+    expect(service.assignAnalyst).toHaveBeenCalledWith(
+      "license-uuid",
+      "analyst-1",
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.payload).toMatchObject({
+      assignedAnalystId: "analyst-1",
+      assignedAnalystName: "Analista",
+      status: "EM_ANDAMENTO",
+    });
+  });
+
+  it("rejects assignment requests without an analyst", async () => {
+    service.assignAnalyst.mockRejectedValue(
+      new LicenseInputError("A valid analyst ID is required"),
+    );
+    const response = createResponse();
+
+    await controller.assignAnalyst(
+      createRequest({
+        user: { id: "coordinator-1", role: "COORDINATOR" },
+        params: { id: "license-uuid" },
+        body: {},
+      }),
+      response,
+    );
+
+    expect(response.statusCode).toBe(400);
+    expect(response.payload).toEqual({
+      error: "A valid analyst ID is required",
+    });
+  });
+
+  it("reports a conflict if another request already moved the protocol", async () => {
+    service.assignAnalyst.mockRejectedValue(new LicenseConflictError());
+    const response = createResponse();
+
+    await controller.assignAnalyst(
+      createRequest({
+        user: { id: "coordinator-1", role: "COORDINATOR" },
+        params: { id: "license-uuid" },
+        body: { analystId: "analyst-1" },
+      }),
+      response,
+    );
+
+    expect(response.statusCode).toBe(409);
+    expect(response.payload).toEqual({
+      error: "Protocol is no longer awaiting triage",
+    });
   });
 });

@@ -215,9 +215,11 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | GET | `/licenses/mine/:id/documents/:documentId` | Baixar um anexo próprio (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/queue` | Listar protocolos aguardando triagem (`COORDINATOR`) |
 | GET | `/licenses/queue/:id` | Consultar protocolo disponível na fila (`COORDINATOR`) |
+| PATCH | `/licenses/queue/:id/assignment` | Atribuir analista ativo e iniciar análise (`COORDINATOR`) |
 | GET | `/licenses/queue/:id/documents/:documentId` | Baixar anexo de protocolo disponível na fila (`COORDINATOR`) |
 
 A fila do Coordenador inclui apenas protocolos com status `PROTOCOLADO`. A consulta de detalhes e os downloads usam o mesmo critério, além de exigir o perfil `COORDINATOR`.
+`PATCH /licenses/queue/:id/assignment` recebe `{ "analystId": "<id>" }`, valida que o usuário selecionado é um analista ativo e, de forma atômica, grava a atribuição e altera o status para `EM_ANDAMENTO`. O protocolo deixa de aparecer na fila após a operação.
 
 `POST /licenses` usa `multipart/form-data`: o campo `metadata` contém um JSON com `activityId`, `activityName`, `licenseType`, `protocolDate` (`YYYY-MM-DD`), `description` e `documents` (metadados `categoryId`/`name` na mesma ordem dos arquivos). Cada anexo é enviado em um campo `documents`.
 
@@ -225,7 +227,7 @@ O número do processo é gerado pela API no formato `SIGLA-ANO-código`. São ac
 
 ## Banco de dados
 
-O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo e sua relação com o responsável técnico; `LicenseDocument` guarda os metadados dos anexos.
+O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo, o responsável técnico e o analista atribuído; `LicenseDocument` guarda os metadados dos anexos.
 
 Comandos úteis:
 
@@ -253,11 +255,12 @@ Já implementado:
 - Criação de protocolo de licença com número gerado no backend
 - Listagem e consulta de protocolos limitadas ao responsável técnico proprietário
 - Fila de triagem do Coordenador para protocolos ainda `PROTOCOLADO`
+- Atribuição de analista ativo e transição para `EM_ANDAMENTO`
 - Upload e download protegido de anexos em armazenamento local
 
 Ainda não implementado:
 - Edição e exclusão de licenças
-- Tramitações, atribuição de analistas, pareceres e títulos emitidos
+- Tramitações, pareceres e títulos emitidos
 - Validação completa dos payloads
 - Autorização por perfil para os demais módulos de negócio
 - Auditoria e logs estruturados

@@ -47,6 +47,11 @@ routes.get(
   ...coordinatorOnly,
   controller.findQueuedById.bind(controller),
 );
+routes.patch(
+  "/queue/:id/assignment",
+  ...coordinatorOnly,
+  controller.assignAnalyst.bind(controller),
+);
 routes.get(
   "/queue/:id/documents/:documentId",
   ...coordinatorOnly,
