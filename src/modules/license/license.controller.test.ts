@@ -5,11 +5,14 @@ const { service } = vi.hoisted(() => ({
   service: {
     createProtocol: vi.fn(),
     listMine: vi.fn(),
+    listAssigned: vi.fn(),
     listQueue: vi.fn(),
+    findAssignedById: vi.fn(),
     findMineById: vi.fn(),
     findQueuedById: vi.fn(),
     findDocumentMine: vi.fn(),
     findQueuedDocument: vi.fn(),
+    findAssignedDocument: vi.fn(),
     assignAnalyst: vi.fn(),
   },
 }));
@@ -87,7 +90,9 @@ describe("LicenseController", () => {
     vi.clearAllMocks();
     service.createProtocol.mockResolvedValue(licenseRecord);
     service.listMine.mockResolvedValue([licenseRecord]);
+    service.listAssigned.mockResolvedValue([licenseRecord]);
     service.listQueue.mockResolvedValue([licenseRecord]);
+    service.findAssignedById.mockResolvedValue(licenseRecord);
     service.findMineById.mockResolvedValue(licenseRecord);
     service.findQueuedById.mockResolvedValue(licenseRecord);
     service.assignAnalyst.mockResolvedValue({
@@ -208,6 +213,32 @@ describe("LicenseController", () => {
     expect(response.payload).not.toHaveProperty("[0].protocolOwnerCpf");
   });
 
+  it("lists assigned protocols using the authenticated analyst ID", async () => {
+    const response = createResponse();
+
+    await controller.listAssigned(
+      createRequest({ user: { id: "analyst-1", role: "ANALYST" } }),
+      response,
+    );
+
+    expect(service.listAssigned).toHaveBeenCalledWith("analyst-1");
+    expect(response.statusCode).toBe(200);
+    expect(response.payload).toMatchObject([
+      { id: "license-uuid", processo: "SIGLA-2026-AB12CD34" },
+    ]);
+    expect(response.payload).not.toHaveProperty("[0].protocolOwnerEmail");
+    expect(response.payload).not.toHaveProperty("[0].protocolOwnerCpf");
+  });
+
+  it("does not list assigned protocols without authentication", async () => {
+    const response = createResponse();
+
+    await controller.listAssigned(createRequest(), response);
+
+    expect(response.statusCode).toBe(401);
+    expect(service.listAssigned).not.toHaveBeenCalled();
+  });
+
   it("does not list the coordinator queue without authentication", async () => {
     const response = createResponse();
 
@@ -290,6 +321,28 @@ describe("LicenseController", () => {
       assignedAnalystId: "analyst-1",
       assignedAnalystName: "Analista",
       status: "EM_ANDAMENTO",
+    });
+  });
+
+  it("looks up assigned protocol details using the authenticated analyst ID", async () => {
+    const response = createResponse();
+
+    await controller.findAssignedById(
+      createRequest({
+        user: { id: "analyst-1", role: "ANALYST" },
+        params: { id: "license-uuid" },
+      }),
+      response,
+    );
+
+    expect(service.findAssignedById).toHaveBeenCalledWith(
+      "license-uuid",
+      "analyst-1",
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.payload).toMatchObject({
+      id: "license-uuid",
+      protocolOwnerName: "Ana Teipal",
     });
   });
 

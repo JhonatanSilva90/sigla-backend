@@ -175,6 +175,20 @@ export class LicenseController {
     }
   }
 
+  async listAssigned(req: Request, res: Response) {
+    const analystId = req.user?.id;
+    if (!analystId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenses = await this.service.listAssigned(analystId);
+      return res
+        .status(200)
+        .json(licenses.map((license) => toProtocolDto(license, false)));
+    } catch (error) {
+      return respondError(res, error, "list assigned protocols");
+    }
+  }
+
   async findMineById(req: Request, res: Response) {
     const ownerId = req.user?.id;
     if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
@@ -201,6 +215,24 @@ export class LicenseController {
       return res.status(200).json(toProtocolDto(license, false));
     } catch (error) {
       return respondError(res, error, "find queued protocol");
+    }
+  }
+
+  async findAssignedById(req: Request, res: Response) {
+    const analystId = req.user?.id;
+    if (!analystId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.findAssignedById(
+        licenseId,
+        analystId,
+      );
+      return res.status(200).json(toProtocolDto(license, false));
+    } catch (error) {
+      return respondError(res, error, "find assigned protocol");
     }
   }
 
@@ -251,6 +283,28 @@ export class LicenseController {
       res,
       next,
       () => this.service.findQueuedDocument(licenseId, documentId),
+    );
+  }
+
+  async downloadAssignedDocument(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) {
+    const analystId = req.user?.id;
+    if (!analystId) return res.status(401).json({ error: "User not authenticated" });
+
+    const licenseId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const documentId = Array.isArray(req.params.documentId)
+      ? req.params.documentId[0]
+      : req.params.documentId;
+    return this.downloadFile(
+      res,
+      next,
+      () =>
+        this.service.findAssignedDocument(licenseId, documentId, analystId),
     );
   }
 

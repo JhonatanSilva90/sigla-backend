@@ -78,6 +78,37 @@ describe("LicenseRepository coordinator queue", () => {
     });
   });
 
+  it("scopes assigned protocols and their documents to the analyst ID", async () => {
+    await repository.findAllAssignedToAnalyst("analyst-1");
+    await repository.findAssignedByIdAndAnalyst("license-1", "analyst-1");
+    await repository.findAssignedDocumentById(
+      "license-1",
+      "document-1",
+      "analyst-1",
+    );
+
+    expect(prismaMock.license.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { assignedAnalystId: "analyst-1" },
+        orderBy: { updatedAt: "desc" },
+      }),
+    );
+    expect(prismaMock.license.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "license-1", assignedAnalystId: "analyst-1" },
+      }),
+    );
+    expect(prismaMock.licenseDocument.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "document-1",
+          licenseId: "license-1",
+          license: { assignedAnalystId: "analyst-1" },
+        },
+      }),
+    );
+  });
+
   it("atomically assigns an analyst and advances a queued protocol", async () => {
     prismaMock.license.updateMany.mockResolvedValue({ count: 1 });
     prismaMock.license.findUnique.mockResolvedValue({ id: "license-1" });

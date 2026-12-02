@@ -15,6 +15,7 @@ const coordinatorOnly = [
   authMiddleware,
   roleMiddleware(UserRole.COORDINATOR),
 ];
+const analystOnly = [authMiddleware, roleMiddleware(UserRole.ANALYST)];
 
 routes.post(
   "/",
@@ -56,6 +57,21 @@ routes.get(
   "/queue/:id/documents/:documentId",
   ...coordinatorOnly,
   controller.downloadQueuedDocument.bind(controller),
+);
+routes.get(
+  "/assigned",
+  ...analystOnly,
+  controller.listAssigned.bind(controller),
+);
+routes.get(
+  "/assigned/:id",
+  ...analystOnly,
+  controller.findAssignedById.bind(controller),
+);
+routes.get(
+  "/assigned/:id/documents/:documentId",
+  ...analystOnly,
+  controller.downloadAssignedDocument.bind(controller),
 );
 
 export default routes;

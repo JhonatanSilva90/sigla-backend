@@ -6,10 +6,13 @@ const { repository } = vi.hoisted(() => ({
   repository: {
     createProtocol: vi.fn(),
     findAllByOwner: vi.fn(),
+    findAllAssignedToAnalyst: vi.fn(),
     findQueue: vi.fn(),
     findByIdAndOwner: vi.fn(),
+    findAssignedByIdAndAnalyst: vi.fn(),
     findQueuedById: vi.fn(),
     findDocumentByIdAndOwner: vi.fn(),
+    findAssignedDocumentById: vi.fn(),
     findQueuedDocumentById: vi.fn(),
     findActiveAnalyst: vi.fn(),
     assignAnalystToQueuedLicense: vi.fn(),
@@ -58,13 +61,20 @@ describe("LicenseService", () => {
     vi.clearAllMocks();
     repository.createProtocol.mockResolvedValue({ id: "license-1" });
     repository.findAllByOwner.mockResolvedValue([]);
+    repository.findAllAssignedToAnalyst.mockResolvedValue([]);
     repository.findQueue.mockResolvedValue([]);
     repository.findByIdAndOwner.mockResolvedValue({ id: "license-1" });
+    repository.findAssignedByIdAndAnalyst.mockResolvedValue({
+      id: "license-1",
+    });
     repository.findQueuedById.mockResolvedValue({ id: "license-1" });
     repository.findDocumentByIdAndOwner.mockResolvedValue({
       id: "document-1",
     });
     repository.findQueuedDocumentById.mockResolvedValue({ id: "document-1" });
+    repository.findAssignedDocumentById.mockResolvedValue({
+      id: "document-1",
+    });
     repository.findActiveAnalyst.mockResolvedValue({
       id: "analyst-1",
       name: "Analista",
@@ -118,6 +128,27 @@ describe("LicenseService", () => {
     await service.listMine("owner-1");
 
     expect(repository.findAllByOwner).toHaveBeenCalledWith("owner-1");
+  });
+
+  it("lists and resolves only protocols assigned to the authenticated analyst", async () => {
+    await service.listAssigned("analyst-1");
+    expect(repository.findAllAssignedToAnalyst).toHaveBeenCalledWith(
+      "analyst-1",
+    );
+
+    repository.findAssignedByIdAndAnalyst.mockResolvedValue(null);
+    await expect(
+      service.findAssignedById("license-1", "other-analyst"),
+    ).rejects.toBeInstanceOf(LicenseNotFoundError);
+
+    repository.findAssignedDocumentById.mockResolvedValue(null);
+    await expect(
+      service.findAssignedDocument(
+        "license-1",
+        "document-1",
+        "other-analyst",
+      ),
+    ).rejects.toBeInstanceOf(LicenseNotFoundError);
   });
 
   it("lists the coordinator queue and only resolves protocols still awaiting triage", async () => {

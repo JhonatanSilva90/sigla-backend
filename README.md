@@ -217,9 +217,13 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | GET | `/licenses/queue/:id` | Consultar protocolo disponível na fila (`COORDINATOR`) |
 | PATCH | `/licenses/queue/:id/assignment` | Atribuir analista ativo e iniciar análise (`COORDINATOR`) |
 | GET | `/licenses/queue/:id/documents/:documentId` | Baixar anexo de protocolo disponível na fila (`COORDINATOR`) |
+| GET | `/licenses/assigned` | Listar protocolos atribuídos ao usuário autenticado (`ANALYST`) |
+| GET | `/licenses/assigned/:id` | Consultar protocolo atribuído ao usuário autenticado (`ANALYST`) |
+| GET | `/licenses/assigned/:id/documents/:documentId` | Baixar anexo de protocolo atribuído (`ANALYST`) |
 
 A fila do Coordenador inclui apenas protocolos com status `PROTOCOLADO`. A consulta de detalhes e os downloads usam o mesmo critério, além de exigir o perfil `COORDINATOR`.
 `PATCH /licenses/queue/:id/assignment` recebe `{ "analystId": "<id>" }`, valida que o usuário selecionado é um analista ativo e, de forma atômica, grava a atribuição e altera o status para `EM_ANDAMENTO`. O protocolo deixa de aparecer na fila após a operação.
+As rotas `/licenses/assigned` usam o ID do usuário autenticado pelo JWT e restringem listagem, detalhes e downloads aos protocolos atribuídos a esse analista.
 
 `POST /licenses` usa `multipart/form-data`: o campo `metadata` contém um JSON com `activityId`, `activityName`, `licenseType`, `protocolDate` (`YYYY-MM-DD`), `description` e `documents` (metadados `categoryId`/`name` na mesma ordem dos arquivos). Cada anexo é enviado em um campo `documents`.
 
@@ -256,6 +260,7 @@ Já implementado:
 - Listagem e consulta de protocolos limitadas ao responsável técnico proprietário
 - Fila de triagem do Coordenador para protocolos ainda `PROTOCOLADO`
 - Atribuição de analista ativo e transição para `EM_ANDAMENTO`
+- Fila do Analista limitada aos protocolos atribuídos ao usuário autenticado
 - Upload e download protegido de anexos em armazenamento local
 
 Ainda não implementado:

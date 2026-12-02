@@ -74,6 +74,16 @@ export class LicenseRepository {
     });
   }
 
+  async findAllAssignedToAnalyst(
+    analystId: string,
+  ): Promise<LicenseRecord[]> {
+    return prisma.license.findMany({
+      where: { assignedAnalystId: analystId },
+      include: licenseRelations,
+      orderBy: { updatedAt: "desc" },
+    });
+  }
+
   async findActiveAnalyst(
     analystId: string,
   ): Promise<{ id: string; name: string } | null> {
@@ -124,6 +134,16 @@ export class LicenseRepository {
     });
   }
 
+  async findAssignedByIdAndAnalyst(
+    id: string,
+    analystId: string,
+  ): Promise<LicenseRecord | null> {
+    return prisma.license.findFirst({
+      where: { id, assignedAnalystId: analystId },
+      include: licenseRelations,
+    });
+  }
+
   async findDocumentByIdAndOwner(
     licenseId: string,
     documentId: string,
@@ -147,6 +167,20 @@ export class LicenseRepository {
         id: documentId,
         licenseId,
         license: { status: LicenseStatus.PROTOCOLADO },
+      },
+    });
+  }
+
+  async findAssignedDocumentById(
+    licenseId: string,
+    documentId: string,
+    analystId: string,
+  ): Promise<LicenseDocument | null> {
+    return prisma.licenseDocument.findFirst({
+      where: {
+        id: documentId,
+        licenseId,
+        license: { assignedAnalystId: analystId },
       },
     });
   }

@@ -97,6 +97,10 @@ export class LicenseService {
     return this.repository.findQueue();
   }
 
+  async listAssigned(analystId: string) {
+    return this.repository.findAllAssignedToAnalyst(analystId);
+  }
+
   async findMineById(id: string, ownerId: string) {
     const license = await this.repository.findByIdAndOwner(id, ownerId);
     if (!license) throw new LicenseNotFoundError();
@@ -105,6 +109,15 @@ export class LicenseService {
 
   async findQueuedById(id: string) {
     const license = await this.repository.findQueuedById(id);
+    if (!license) throw new LicenseNotFoundError();
+    return license;
+  }
+
+  async findAssignedById(id: string, analystId: string) {
+    const license = await this.repository.findAssignedByIdAndAnalyst(
+      id,
+      analystId,
+    );
     if (!license) throw new LicenseNotFoundError();
     return license;
   }
@@ -127,6 +140,20 @@ export class LicenseService {
     const document = await this.repository.findQueuedDocumentById(
       licenseId,
       documentId,
+    );
+    if (!document) throw new LicenseNotFoundError();
+    return document;
+  }
+
+  async findAssignedDocument(
+    licenseId: string,
+    documentId: string,
+    analystId: string,
+  ) {
+    const document = await this.repository.findAssignedDocumentById(
+      licenseId,
+      documentId,
+      analystId,
     );
     if (!document) throw new LicenseNotFoundError();
     return document;
