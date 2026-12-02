@@ -11,6 +11,7 @@ import { licenseUploadDirectory } from "./license.upload";
 import type {
   CreateProtocolMetadata,
   ProtocolDocumentMetadata,
+  RequiredDocumentMetadata,
 } from "./license.types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -117,8 +118,52 @@ function toProtocolDto(
       orgao: tramitation.orgao,
       actorName: tramitation.actor.name,
       createdAt: tramitation.createdAt.toISOString(),
+      statusAnterior: tramitation.statusAnterior,
+      statusNovo: tramitation.statusNovo,
+    })),
+    vistorias: license.inspections.map((inspection) => ({
+      id: inspection.id,
+      analystId: inspection.analystId,
+      analystName: inspection.analyst.name,
+      technicalOpinionId: inspection.technicalOpinionId,
+      inspectionDate: inspection.inspectionDate.toISOString().slice(0, 10),
+      approved: inspection.approved,
+      observations: inspection.observations,
+      createdAt: inspection.createdAt.toISOString(),
     })),
   };
+}
+
+function parseRequiredDocumentMetadata(value: unknown): RequiredDocumentMetadata[] {
+  if (typeof value !== "string") {
+    throw new LicenseInputError("Document metadata is required");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new LicenseInputError("Document metadata must be valid JSON");
+  }
+
+  if (!isRecord(parsed) || !Array.isArray(parsed.documents)) {
+    throw new LicenseInputError("Document metadata is invalid");
+  }
+
+  return parsed.documents.map((document: unknown) => {
+    if (
+      !isRecord(document) ||
+      typeof document.categoryId !== "string" ||
+      typeof document.name !== "string"
+    ) {
+      throw new LicenseInputError("Document metadata is invalid");
+    }
+
+    return {
+      categoryId: document.categoryId,
+      name: document.name,
+    };
+  });
 }
 
 function toTechnicalOpinionDto(
@@ -241,6 +286,39 @@ export class LicenseController {
     }
   }
 
+  async addRequiredDocuments(req: Request, res: Response) {
+    const ownerId = req.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+
+    const files = Array.isArray(req.files) ? req.files : [];
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const documents = parseRequiredDocumentMetadata(req.body?.metadata);
+      const license = await this.service.addRequiredDocuments(
+        licenseId,
+        ownerId,
+        documents,
+        files,
+      );
+      return res.status(200).json(toProtocolDto(license));
+    } catch (error) {
+      try {
+        await Promise.all(files.map((file) => unlink(file.path)));
+      } catch (cleanupError) {
+        console.error("Failed to remove uploaded documents after complement error", {
+          error,
+          cleanupError,
+        });
+        return res.status(500).json({
+          error: "Unable to save the documents and clean up their files",
+        });
+      }
+      return respondError(res, error, "add required protocol documents");
+    }
+  }
+
   async findQueuedById(req: Request, res: Response) {
     if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
 
@@ -292,8 +370,38 @@ export class LicenseController {
     }
   }
 
+  async recordInspection(req: Request, res: Response) {
+    const analystId = req.user?.id;
+    if (!analystId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const inspection = await this.service.recordInspection(
+        licenseId,
+        analystId,
+        req.body,
+      );
+      return res.status(201).json({
+        id: inspection.id,
+        licenseId: inspection.licenseId,
+        analystId: inspection.analystId,
+        analystName: inspection.analyst.name,
+        technicalOpinionId: inspection.technicalOpinionId,
+        inspectionDate: inspection.inspectionDate.toISOString().slice(0, 10),
+        approved: inspection.approved,
+        observations: inspection.observations,
+        createdAt: inspection.createdAt.toISOString(),
+      });
+    } catch (error) {
+      return respondError(res, error, "record a license inspection");
+    }
+  }
+
   async assignAnalyst(req: Request, res: Response) {
-    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
+    const coordinatorId = req.user?.id;
+    if (!coordinatorId) return res.status(401).json({ error: "User not authenticated" });
 
     try {
       const licenseId = Array.isArray(req.params.id)
@@ -302,6 +410,7 @@ export class LicenseController {
       const license = await this.service.assignAnalyst(
         licenseId,
         req.body?.analystId,
+        coordinatorId,
       );
       return res.status(200).json(toProtocolDto(license, false));
     } catch (error) {

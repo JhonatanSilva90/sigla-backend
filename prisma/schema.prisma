@@ -8,42 +8,44 @@ datasource db {
 }
 
 model User {
-  id                    String   @id @default(uuid())
-  name                  String
-  email                 String   @unique
-  password              String
-  role                  UserRole @default(SECRETARY)
-  cpf                   String?
-  formacao              String?
-  numeroRegistro        String?
-  dataValidadeCadastro  String?
-  active                Boolean  @default(true)
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
-  licenses              License[] @relation("ProtocolOwner")
-  assignedLicenses      License[] @relation("AssignedAnalyst")
-  technicalOpinions     TechnicalOpinion[]
-  authoredTramitations  LicenseTramitation[] @relation("TramitationActor")
+  id                   String               @id @default(uuid())
+  name                 String
+  email                String               @unique
+  password             String
+  role                 UserRole             @default(SECRETARY)
+  cpf                  String?
+  formacao             String?
+  numeroRegistro       String?
+  dataValidadeCadastro String?
+  active               Boolean              @default(true)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  licenses             License[]            @relation("ProtocolOwner")
+  assignedLicenses     License[]            @relation("AssignedAnalyst")
+  technicalOpinions    TechnicalOpinion[]
+  authoredTramitations LicenseTramitation[] @relation("TramitationActor")
+  inspections          LicenseInspection[]
 }
 
 model License {
-  id                 String        @id @default(uuid())
-  processo           String        @unique
-  activityId         String
-  empreendimento     String
-  tipoLicenca        String
-  status             LicenseStatus @default(PROTOCOLADO)
-  dataProtocolo      DateTime      @db.Date
-  descricao          String        @default("")
-  protocolOwnerId    String
-  protocolOwner      User          @relation("ProtocolOwner", fields: [protocolOwnerId], references: [id], onDelete: Restrict)
-  assignedAnalystId  String?
-  assignedAnalyst    User?         @relation("AssignedAnalyst", fields: [assignedAnalystId], references: [id], onDelete: Restrict)
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
-  documentos         LicenseDocument[]
-  technicalOpinions  TechnicalOpinion[]
-  tramitations       LicenseTramitation[]
+  id                String               @id @default(uuid())
+  processo          String               @unique
+  activityId        String
+  empreendimento    String
+  tipoLicenca       String
+  status            LicenseStatus        @default(PROTOCOLADO)
+  dataProtocolo     DateTime             @db.Date
+  descricao         String               @default("")
+  protocolOwnerId   String
+  protocolOwner     User                 @relation("ProtocolOwner", fields: [protocolOwnerId], references: [id], onDelete: Restrict)
+  assignedAnalystId String?
+  assignedAnalyst   User?                @relation("AssignedAnalyst", fields: [assignedAnalystId], references: [id], onDelete: Restrict)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  documentos        LicenseDocument[]
+  technicalOpinions TechnicalOpinion[]
+  tramitations      LicenseTramitation[]
+  inspections       LicenseInspection[]
 
   @@index([protocolOwnerId, createdAt])
   @@index([assignedAnalystId])
@@ -65,35 +67,56 @@ model LicenseDocument {
 }
 
 model TechnicalOpinion {
-  id            String            @id @default(uuid())
+  id            String              @id @default(uuid())
   licenseId     String
   analystId     String
   requesterName String
-  opinionDate   DateTime          @db.Date
+  opinionDate   DateTime            @db.Date
   conclusion    OpinionConclusion
-  justification String            @db.Text
-  observations  String            @default("") @db.Text
-  createdAt     DateTime          @default(now())
-  license       License           @relation(fields: [licenseId], references: [id], onDelete: Cascade)
-  analyst       User              @relation(fields: [analystId], references: [id], onDelete: Restrict)
+  justification String              @db.Text
+  observations  String              @default("") @db.Text
+  createdAt     DateTime            @default(now())
+  license       License             @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  analyst       User                @relation(fields: [analystId], references: [id], onDelete: Restrict)
+  inspections   LicenseInspection[]
 
   @@index([licenseId, createdAt])
   @@index([analystId, createdAt])
 }
 
 model LicenseTramitation {
-  id          String   @id @default(uuid())
-  licenseId   String
-  actorId     String
-  data        DateTime @db.Date
-  descricao   String   @db.Text
-  orgao       String
-  createdAt   DateTime @default(now())
-  license     License  @relation(fields: [licenseId], references: [id], onDelete: Cascade)
-  actor       User     @relation("TramitationActor", fields: [actorId], references: [id], onDelete: Restrict)
+  id             String         @id @default(uuid())
+  licenseId      String
+  actorId        String
+  data           DateTime       @db.Date
+  descricao      String         @db.Text
+  orgao          String
+  statusAnterior LicenseStatus?
+  statusNovo     LicenseStatus?
+  createdAt      DateTime       @default(now())
+  license        License        @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  actor          User           @relation("TramitationActor", fields: [actorId], references: [id], onDelete: Restrict)
 
   @@index([licenseId, createdAt])
   @@index([actorId, createdAt])
+}
+
+model LicenseInspection {
+  id                 String           @id @default(uuid())
+  licenseId          String
+  analystId          String
+  technicalOpinionId String
+  inspectionDate     DateTime         @db.Date
+  approved           Boolean
+  observations       String           @default("") @db.Text
+  createdAt          DateTime         @default(now())
+  license            License          @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  analyst            User             @relation(fields: [analystId], references: [id], onDelete: Restrict)
+  technicalOpinion   TechnicalOpinion @relation(fields: [technicalOpinionId], references: [id], onDelete: Cascade)
+
+  @@unique([technicalOpinionId])
+  @@index([licenseId, createdAt])
+  @@index([analystId, createdAt])
 }
 
 enum UserRole {

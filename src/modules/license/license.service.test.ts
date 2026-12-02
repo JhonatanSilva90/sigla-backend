@@ -17,6 +17,8 @@ const { repository } = vi.hoisted(() => ({
     findActiveAnalyst: vi.fn(),
     assignAnalystToQueuedLicense: vi.fn(),
     createTechnicalOpinion: vi.fn(),
+    addRequiredDocuments: vi.fn(),
+    recordInspection: vi.fn(),
   },
 }));
 
@@ -85,6 +87,8 @@ describe("LicenseService", () => {
       status: "EM_ANDAMENTO",
     });
     repository.createTechnicalOpinion.mockResolvedValue({ id: "opinion-1" });
+    repository.addRequiredDocuments.mockResolvedValue({ id: "license-1" });
+    repository.recordInspection.mockResolvedValue({ id: "inspection-1" });
     service = new LicenseService();
   });
 
@@ -168,22 +172,27 @@ describe("LicenseService", () => {
   });
 
   it("assigns an active analyst and rejects invalid analysts or protocols outside the queue", async () => {
-    await service.assignAnalyst("license-1", "analyst-1");
+    await service.assignAnalyst("license-1", "analyst-1", "coordinator-1");
 
     expect(repository.findActiveAnalyst).toHaveBeenCalledWith("analyst-1");
     expect(repository.assignAnalystToQueuedLicense).toHaveBeenCalledWith(
       "license-1",
       "analyst-1",
+      "coordinator-1",
     );
 
-    await expect(service.assignAnalyst("license-1", "  ")).rejects.toBeInstanceOf(
-      LicenseInputError,
-    );
+    await expect(
+      service.assignAnalyst("license-1", "  ", "coordinator-1"),
+    ).rejects.toBeInstanceOf(LicenseInputError);
     expect(repository.findActiveAnalyst).toHaveBeenCalledTimes(1);
 
     repository.findActiveAnalyst.mockResolvedValue(null);
     await expect(
-      service.assignAnalyst("license-1", "inactive-analyst"),
+      service.assignAnalyst(
+        "license-1",
+        "inactive-analyst",
+        "coordinator-1",
+      ),
     ).rejects.toBeInstanceOf(LicenseInputError);
 
     repository.findActiveAnalyst.mockResolvedValue({
@@ -192,8 +201,58 @@ describe("LicenseService", () => {
     });
     repository.assignAnalystToQueuedLicense.mockResolvedValue(null);
     await expect(
-      service.assignAnalyst("license-1", "analyst-1"),
+      service.assignAnalyst("license-1", "analyst-1", "coordinator-1"),
     ).rejects.toThrow("Protocol is no longer awaiting triage");
+  });
+
+  it("validates document responses and inspection outcomes", async () => {
+    const file = uploadedFile();
+    await service.addRequiredDocuments(
+      "license-1",
+      "owner-1",
+      [{ categoryId: "COMPLEMENTACAO", name: "Complemento" }],
+      [file],
+    );
+    expect(repository.addRequiredDocuments).toHaveBeenCalledWith(
+      "license-1",
+      "owner-1",
+      [
+        {
+          categoryId: "COMPLEMENTACAO",
+          name: "Complemento",
+          originalName: "documento.pdf",
+          mimeType: "application/pdf",
+          size: 1024,
+          storageKey: "stored-file.pdf",
+        },
+      ],
+    );
+
+    await expect(
+      service.addRequiredDocuments("license-1", "owner-1", [], []),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+
+    await service.recordInspection("license-1", "analyst-1", {
+      inspectionDate: "2026-12-10",
+      approved: true,
+      observations: "",
+    });
+    expect(repository.recordInspection).toHaveBeenCalledWith(
+      "license-1",
+      "analyst-1",
+      {
+        inspectionDate: "2026-12-10",
+        approved: true,
+        observations: "",
+      },
+    );
+
+    await expect(
+      service.recordInspection("license-1", "analyst-1", {
+        inspectionDate: "2026-02-30",
+        approved: true,
+      }),
+    ).rejects.toBeInstanceOf(LicenseInputError);
   });
 
   it("validates and stores a technical opinion for the authenticated analyst", async () => {

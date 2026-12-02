@@ -212,6 +212,7 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | POST | `/licenses` | Criar protocolo (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/mine` | Listar os protocolos do usuário autenticado (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/mine/:id` | Consultar um protocolo próprio (`TECHNICAL_RESPONSIBLE`) |
+| POST | `/licenses/mine/:id/required-documents` | Enviar documentos complementares após notificação (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/mine/:id/documents/:documentId` | Baixar um anexo próprio (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/queue` | Listar protocolos aguardando triagem (`COORDINATOR`) |
 | GET | `/licenses/queue/:id` | Consultar protocolo disponível na fila (`COORDINATOR`) |
@@ -220,12 +221,15 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | GET | `/licenses/assigned` | Listar protocolos atribuídos ao usuário autenticado (`ANALYST`) |
 | GET | `/licenses/assigned/:id` | Consultar protocolo atribuído ao usuário autenticado (`ANALYST`) |
 | POST | `/licenses/assigned/:id/opinions` | Registrar parecer técnico no protocolo atribuído (`ANALYST`) |
+| POST | `/licenses/assigned/:id/inspections` | Registrar o resultado da vistoria (`ANALYST`) |
 | GET | `/licenses/assigned/:id/documents/:documentId` | Baixar anexo de protocolo atribuído (`ANALYST`) |
 
 A fila do Coordenador inclui apenas protocolos com status `PROTOCOLADO`. A consulta de detalhes e os downloads usam o mesmo critério, além de exigir o perfil `COORDINATOR`.
 `PATCH /licenses/queue/:id/assignment` recebe `{ "analystId": "<id>" }`, valida que o usuário selecionado é um analista ativo e, de forma atômica, grava a atribuição e altera o status para `EM_ANDAMENTO`. O protocolo deixa de aparecer na fila após a operação.
 As rotas `/licenses/assigned` usam o ID do usuário autenticado pelo JWT e restringem listagem, detalhes e downloads aos protocolos atribuídos a esse analista.
-`POST /licenses/assigned/:id/opinions` recebe `requesterName`, `opinionDate` (`YYYY-MM-DD`), `conclusion` (`FAVORABLE`, `UNFAVORABLE` ou `CONDITIONAL`), `justification` e `observations`. A API deriva o analista do JWT, exige que o protocolo esteja atribuído a ele e em `EM_ANDAMENTO`, e grava o parecer e a tramitação na mesma transação. O status do protocolo não muda; detalhes do protocolo incluem os pareceres e tramitações persistidos.
+`POST /licenses/assigned/:id/opinions` recebe `requesterName`, `opinionDate` (`YYYY-MM-DD`), `conclusion` (`FAVORABLE`, `UNFAVORABLE` ou `CONDITIONAL`), `justification` e `observations`. A API deriva o analista do JWT, exige que o protocolo esteja atribuído a ele e em `EM_ANDAMENTO`, e grava o parecer, a tramitação e o próximo status na mesma transação: conclusão favorável segue para `VISTORIA`; condicionada ou desfavorável gera `NOTIFICACAO_PENDENCIAS`.
+`POST /licenses/mine/:id/required-documents` recebe `multipart/form-data` com `metadata.documents` e arquivos `documents`. Só o responsável técnico proprietário pode responder a um protocolo em `NOTIFICACAO_PENDENCIAS`; os anexos, a tramitação e o retorno a `EM_ANDAMENTO` são persistidos juntos.
+`POST /licenses/assigned/:id/inspections` recebe `inspectionDate` (`YYYY-MM-DD`), `approved` e `observations`. A vistoria aprovada fica registrada aguardando emissão da licença; a reprovada cria tramitação e move o processo para `NOTIFICACAO_PENDENCIAS`.
 
 `POST /licenses` usa `multipart/form-data`: o campo `metadata` contém um JSON com `activityId`, `activityName`, `licenseType`, `protocolDate` (`YYYY-MM-DD`), `description` e `documents` (metadados `categoryId`/`name` na mesma ordem dos arquivos). Cada anexo é enviado em um campo `documents`.
 
@@ -263,6 +267,7 @@ Já implementado:
 - Fila de triagem do Coordenador para protocolos ainda `PROTOCOLADO`
 - Atribuição de analista ativo e transição para `EM_ANDAMENTO`
 - Fila do Analista limitada aos protocolos atribuídos ao usuário autenticado
+- Transições automáticas após parecer, envio de documentos complementares e resultado de vistoria
 - Upload e download protegido de anexos em armazenamento local
 
 Ainda não implementado:
@@ -273,7 +278,7 @@ Ainda não implementado:
 - Auditoria e logs estruturados
 - Refresh token e revogação de sessão
 
-O parecer técnico e sua tramitação de registro já são persistidos juntos. A conclusão do parecer ainda não altera o status do protocolo; as transições administrativas e a emissão de títulos permanecem pendentes.
+O parecer técnico, as transições de status e a tramitação correspondente já são persistidos juntos. A emissão persistida da licença ainda é necessária após a aprovação da vistoria.
 
 ## Integração com o frontend
 

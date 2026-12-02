@@ -6,6 +6,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import type {
+  CreateInspectionInput,
   CreateProtocolMetadata,
   CreateTechnicalOpinionInput,
 } from "./license.types";
@@ -42,6 +43,14 @@ const licenseRelations = {
       },
     },
   },
+  inspections: {
+    orderBy: { createdAt: "desc" },
+    include: {
+      analyst: {
+        select: { id: true, name: true },
+      },
+    },
+  },
 } satisfies Prisma.LicenseInclude;
 
 export type LicenseRecord = Prisma.LicenseGetPayload<{
@@ -60,6 +69,14 @@ const technicalOpinionRelations = {
 
 export type TechnicalOpinionRecord = Prisma.TechnicalOpinionGetPayload<{
   include: typeof technicalOpinionRelations;
+}>;
+
+const inspectionRelations = {
+  analyst: { select: { id: true, name: true } },
+} satisfies Prisma.LicenseInspectionInclude;
+
+export type LicenseInspectionRecord = Prisma.LicenseInspectionGetPayload<{
+  include: typeof inspectionRelations;
 }>;
 
 export class LicenseRepository {
@@ -133,20 +150,35 @@ export class LicenseRepository {
   async assignAnalystToQueuedLicense(
     licenseId: string,
     analystId: string,
+    coordinatorId: string,
   ): Promise<LicenseRecord | null> {
-    const result = await prisma.license.updateMany({
-      where: { id: licenseId, status: LicenseStatus.PROTOCOLADO },
-      data: {
-        assignedAnalystId: analystId,
-        status: LicenseStatus.EM_ANDAMENTO,
-      },
-    });
+    return prisma.$transaction(async (transaction) => {
+      const result = await transaction.license.updateMany({
+        where: { id: licenseId, status: LicenseStatus.PROTOCOLADO },
+        data: {
+          assignedAnalystId: analystId,
+          status: LicenseStatus.EM_ANDAMENTO,
+        },
+      });
 
-    if (result.count === 0) return null;
+      if (result.count === 0) return null;
 
-    return prisma.license.findUnique({
-      where: { id: licenseId },
-      include: licenseRelations,
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId,
+          actorId: coordinatorId,
+          data: new Date(),
+          descricao: "Protocolo atribuído ao analista para análise técnica.",
+          orgao: "Coordenação",
+          statusAnterior: LicenseStatus.PROTOCOLADO,
+          statusNovo: LicenseStatus.EM_ANDAMENTO,
+        },
+      });
+
+      return transaction.license.findUnique({
+        where: { id: licenseId },
+        include: licenseRelations,
+      });
     });
   }
 
@@ -183,16 +215,20 @@ export class LicenseRepository {
     data: CreateTechnicalOpinionInput,
   ): Promise<TechnicalOpinionRecord | null> {
     return prisma.$transaction(async (transaction) => {
-      const license = await transaction.license.findFirst({
+      const nextStatus =
+        data.conclusion === "FAVORABLE"
+          ? LicenseStatus.VISTORIA
+          : LicenseStatus.NOTIFICACAO_PENDENCIAS;
+      const update = await transaction.license.updateMany({
         where: {
           id: licenseId,
           assignedAnalystId: analystId,
           status: LicenseStatus.EM_ANDAMENTO,
         },
-        select: { id: true },
+        data: { status: nextStatus },
       });
 
-      if (!license) return null;
+      if (update.count === 0) return null;
 
       const opinion = await transaction.technicalOpinion.create({
         data: {
@@ -220,10 +256,132 @@ export class LicenseRepository {
           data: new Date(`${data.opinionDate}T00:00:00.000Z`),
           descricao: `Parecer técnico registrado: ${conclusionLabel}.`,
           orgao: "Análise Técnica",
+          statusAnterior: LicenseStatus.EM_ANDAMENTO,
+          statusNovo: nextStatus,
         },
       });
 
       return opinion;
+    });
+  }
+
+  async addRequiredDocuments(
+    licenseId: string,
+    ownerId: string,
+    documents: Array<{
+      categoryId: string;
+      name: string;
+      originalName: string;
+      mimeType: string;
+      size: number;
+      storageKey: string;
+    }>,
+  ): Promise<LicenseRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const update = await transaction.license.updateMany({
+        where: {
+          id: licenseId,
+          protocolOwnerId: ownerId,
+          status: LicenseStatus.NOTIFICACAO_PENDENCIAS,
+        },
+        data: { status: LicenseStatus.EM_ANDAMENTO },
+      });
+      if (update.count === 0) return null;
+
+      await transaction.licenseDocument.createMany({
+        data: documents.map((document) => ({ ...document, licenseId })),
+      });
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId,
+          actorId: ownerId,
+          data: new Date(),
+          descricao: "Documentos complementares enviados pelo responsável técnico.",
+          orgao: "Responsável Técnico",
+          statusAnterior: LicenseStatus.NOTIFICACAO_PENDENCIAS,
+          statusNovo: LicenseStatus.EM_ANDAMENTO,
+        },
+      });
+
+      return transaction.license.findUnique({
+        where: { id: licenseId },
+        include: licenseRelations,
+      });
+    });
+  }
+
+  async recordInspection(
+    licenseId: string,
+    analystId: string,
+    data: CreateInspectionInput,
+  ): Promise<LicenseInspectionRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const license = await transaction.license.findFirst({
+        where: {
+          id: licenseId,
+          assignedAnalystId: analystId,
+          status: LicenseStatus.VISTORIA,
+        },
+        select: {
+          id: true,
+          technicalOpinions: {
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            select: { id: true, conclusion: true },
+          },
+        },
+      });
+      const latestOpinion = license?.technicalOpinions[0];
+      if (!latestOpinion || latestOpinion.conclusion !== "FAVORABLE") {
+        return null;
+      }
+
+      const priorInspection = await transaction.licenseInspection.findUnique({
+        where: { technicalOpinionId: latestOpinion.id },
+        select: { id: true },
+      });
+      if (priorInspection) return null;
+
+      const nextStatus = data.approved
+        ? LicenseStatus.VISTORIA
+        : LicenseStatus.NOTIFICACAO_PENDENCIAS;
+      const update = await transaction.license.updateMany({
+        where: {
+          id: licenseId,
+          assignedAnalystId: analystId,
+          status: LicenseStatus.VISTORIA,
+        },
+        data: { status: nextStatus },
+      });
+      if (update.count === 0) return null;
+
+      const inspection = await transaction.licenseInspection.create({
+        data: {
+          licenseId,
+          analystId,
+          technicalOpinionId: latestOpinion.id,
+          inspectionDate: new Date(`${data.inspectionDate}T00:00:00.000Z`),
+          approved: data.approved,
+          observations: data.observations,
+        },
+        include: inspectionRelations,
+      });
+
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId,
+          actorId: analystId,
+          data: new Date(`${data.inspectionDate}T00:00:00.000Z`),
+          descricao: data.approved
+            ? `Vistoria aprovada. ${data.observations}`.trim()
+            : `Vistoria reprovada; documentos complementares solicitados. ${data.observations}`.trim(),
+          orgao: "Análise Técnica",
+          statusAnterior: LicenseStatus.VISTORIA,
+          statusNovo: nextStatus,
+        },
+      });
+
+      return inspection;
     });
   }
 

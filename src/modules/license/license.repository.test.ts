@@ -2,9 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { prismaMock, transactionMock } = vi.hoisted(() => ({
   transactionMock: {
-    license: { findFirst: vi.fn() },
+    license: {
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
+      findUnique: vi.fn(),
+    },
     technicalOpinion: { create: vi.fn() },
     licenseTramitation: { create: vi.fn() },
+    licenseDocument: { createMany: vi.fn() },
+    licenseInspection: { findUnique: vi.fn(), create: vi.fn() },
   },
   prismaMock: {
     license: {
@@ -37,12 +43,30 @@ describe("LicenseRepository coordinator queue", () => {
     prismaMock.license.findUnique.mockResolvedValue(null);
     prismaMock.user.findFirst.mockResolvedValue(null);
     prismaMock.licenseDocument.findFirst.mockResolvedValue(null);
-    transactionMock.license.findFirst.mockResolvedValue({ id: "license-1" });
+    transactionMock.license.findFirst.mockResolvedValue({
+      id: "license-1",
+      technicalOpinions: [{ id: "opinion-1", conclusion: "FAVORABLE" }],
+    });
+    transactionMock.license.updateMany.mockResolvedValue({ count: 0 });
+    transactionMock.license.findUnique.mockResolvedValue({ id: "license-1" });
     transactionMock.technicalOpinion.create.mockResolvedValue({
       id: "opinion-1",
     });
     transactionMock.licenseTramitation.create.mockResolvedValue({
       id: "tramitation-1",
+    });
+    transactionMock.licenseDocument.createMany.mockResolvedValue({ count: 1 });
+    transactionMock.licenseInspection.findUnique.mockResolvedValue(null);
+    transactionMock.licenseInspection.create.mockResolvedValue({
+      id: "inspection-1",
+      licenseId: "license-1",
+      analystId: "analyst-1",
+      technicalOpinionId: "opinion-1",
+      inspectionDate: new Date("2026-12-10T00:00:00.000Z"),
+      approved: true,
+      observations: "",
+      createdAt: new Date("2026-12-10T12:00:00.000Z"),
+      analyst: { id: "analyst-1", name: "Analista" },
     });
     prismaMock.$transaction.mockImplementation(
       (callback: (transaction: typeof transactionMock) => unknown) =>
@@ -127,29 +151,43 @@ describe("LicenseRepository coordinator queue", () => {
   });
 
   it("atomically assigns an analyst and advances a queued protocol", async () => {
-    prismaMock.license.updateMany.mockResolvedValue({ count: 1 });
-    prismaMock.license.findUnique.mockResolvedValue({ id: "license-1" });
+    transactionMock.license.updateMany.mockResolvedValue({ count: 1 });
 
-    await repository.assignAnalystToQueuedLicense("license-1", "analyst-1");
+    await repository.assignAnalystToQueuedLicense(
+      "license-1",
+      "analyst-1",
+      "coordinator-1",
+    );
 
-    expect(prismaMock.license.updateMany).toHaveBeenCalledWith({
+    expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
       where: { id: "license-1", status: LicenseStatus.PROTOCOLADO },
       data: {
         assignedAnalystId: "analyst-1",
         status: LicenseStatus.EM_ANDAMENTO,
       },
     });
-    expect(prismaMock.license.findUnique).toHaveBeenCalledWith(
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: "coordinator-1",
+        statusAnterior: LicenseStatus.PROTOCOLADO,
+        statusNovo: LicenseStatus.EM_ANDAMENTO,
+      }),
+    });
+    expect(transactionMock.license.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "license-1" } }),
     );
   });
 
   it("does not return a protocol if it was already moved out of the queue", async () => {
     await expect(
-      repository.assignAnalystToQueuedLicense("license-1", "analyst-1"),
+      repository.assignAnalystToQueuedLicense(
+        "license-1",
+        "analyst-1",
+        "coordinator-1",
+      ),
     ).resolves.toBeNull();
 
-    expect(prismaMock.license.findUnique).not.toHaveBeenCalled();
+    expect(transactionMock.license.findUnique).not.toHaveBeenCalled();
   });
 
   it("creates an opinion and its tramitation only for the assigned analyst", async () => {
@@ -160,6 +198,7 @@ describe("LicenseRepository coordinator queue", () => {
       justification: "Atende aos requisitos.",
       observations: "Sem ressalvas.",
     };
+    transactionMock.license.updateMany.mockResolvedValue({ count: 1 });
 
     await repository.createTechnicalOpinion(
       "license-1",
@@ -167,13 +206,13 @@ describe("LicenseRepository coordinator queue", () => {
       data,
     );
 
-    expect(transactionMock.license.findFirst).toHaveBeenCalledWith({
+    expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
       where: {
         id: "license-1",
         assignedAnalystId: "analyst-1",
         status: LicenseStatus.EM_ANDAMENTO,
       },
-      select: { id: true },
+      data: { status: LicenseStatus.VISTORIA },
     });
     expect(transactionMock.technicalOpinion.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -190,12 +229,14 @@ describe("LicenseRepository coordinator queue", () => {
         actorId: "analyst-1",
         descricao: "Parecer técnico registrado: Favorável.",
         orgao: "Análise Técnica",
+        statusAnterior: LicenseStatus.EM_ANDAMENTO,
+        statusNovo: LicenseStatus.VISTORIA,
       }),
     });
   });
 
   it("does not create an opinion or tramitation for a protocol outside the analyst's assignment", async () => {
-    transactionMock.license.findFirst.mockResolvedValue(null);
+    transactionMock.license.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(
       repository.createTechnicalOpinion("license-1", "other-analyst", {
@@ -209,5 +250,111 @@ describe("LicenseRepository coordinator queue", () => {
 
     expect(transactionMock.technicalOpinion.create).not.toHaveBeenCalled();
     expect(transactionMock.licenseTramitation.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["CONDITIONAL", "UNFAVORABLE"] as const)(
+    "moves a %s opinion to notification pendencies",
+    async (conclusion) => {
+      transactionMock.license.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      await repository.createTechnicalOpinion("license-1", "analyst-1", {
+        requesterName: "Requerente",
+        opinionDate: "2026-12-10",
+        conclusion,
+        justification: "Requisitos não atendidos.",
+        observations: "",
+      });
+
+      expect(transactionMock.license.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { status: LicenseStatus.NOTIFICACAO_PENDENCIAS },
+        }),
+      );
+    },
+  );
+
+  it("returns a notified protocol to analysis after owner documents are added", async () => {
+    transactionMock.license.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await repository.addRequiredDocuments("license-1", "owner-1", [
+      {
+        categoryId: "COMPLEMENTACAO",
+        name: "Complemento",
+        originalName: "complemento.pdf",
+        mimeType: "application/pdf",
+        size: 1024,
+        storageKey: "stored-complemento.pdf",
+      },
+    ]);
+
+    expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "license-1",
+        protocolOwnerId: "owner-1",
+        status: LicenseStatus.NOTIFICACAO_PENDENCIAS,
+      },
+      data: { status: LicenseStatus.EM_ANDAMENTO },
+    });
+    expect(transactionMock.licenseDocument.createMany).toHaveBeenCalledOnce();
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: "owner-1",
+        statusAnterior: LicenseStatus.NOTIFICACAO_PENDENCIAS,
+        statusNovo: LicenseStatus.EM_ANDAMENTO,
+      }),
+    });
+  });
+
+  it("records the inspection outcome and moves a rejected inspection to pendencies", async () => {
+    transactionMock.license.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await repository.recordInspection("license-1", "analyst-1", {
+      inspectionDate: "2026-12-10",
+      approved: false,
+      observations: "Ajustar acesso.",
+    });
+
+    expect(transactionMock.license.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "license-1",
+          assignedAnalystId: "analyst-1",
+          status: LicenseStatus.VISTORIA,
+        },
+      }),
+    );
+    expect(transactionMock.licenseInspection.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          technicalOpinionId: "opinion-1",
+          approved: false,
+        }),
+      }),
+    );
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        statusAnterior: LicenseStatus.VISTORIA,
+        statusNovo: LicenseStatus.NOTIFICACAO_PENDENCIAS,
+      }),
+    });
+  });
+
+  it("keeps an approved inspection at VISTORIA until license issuance", async () => {
+    transactionMock.license.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await repository.recordInspection("license-1", "analyst-1", {
+      inspectionDate: "2026-12-10",
+      approved: true,
+      observations: "Aprovada.",
+    });
+
+    expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "license-1",
+        assignedAnalystId: "analyst-1",
+        status: LicenseStatus.VISTORIA,
+      },
+      data: { status: LicenseStatus.VISTORIA },
+    });
   });
 });

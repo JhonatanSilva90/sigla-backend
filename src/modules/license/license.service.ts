@@ -9,8 +9,10 @@ import {
 } from "./license.errors";
 import { LicenseRepository } from "./license.repository";
 import type {
+  CreateInspectionInput,
   CreateProtocolMetadata,
   CreateTechnicalOpinionInput,
+  RequiredDocumentMetadata,
 } from "./license.types";
 
 function isValidDate(value: string): boolean {
@@ -56,6 +58,30 @@ function validateTechnicalOpinion(value: unknown): CreateTechnicalOpinionInput {
     opinionDate,
     conclusion,
     justification: justification.trim(),
+    observations: observations.trim(),
+  };
+}
+
+function validateInspection(value: unknown): CreateInspectionInput {
+  if (!isRecord(value)) {
+    throw new LicenseInputError("Inspection data is invalid");
+  }
+
+  const { inspectionDate, approved } = value;
+  const observations = value.observations ?? "";
+  if (
+    typeof inspectionDate !== "string" ||
+    !isValidDate(inspectionDate) ||
+    typeof approved !== "boolean" ||
+    typeof observations !== "string" ||
+    observations.length > 5000
+  ) {
+    throw new LicenseInputError("Inspection data is invalid");
+  }
+
+  return {
+    inspectionDate,
+    approved,
     observations: observations.trim(),
   };
 }
@@ -182,6 +208,58 @@ export class LicenseService {
     return opinion;
   }
 
+  async addRequiredDocuments(
+    licenseId: string,
+    ownerId: string,
+    metadata: RequiredDocumentMetadata[],
+    files: Express.Multer.File[],
+  ) {
+    if (
+      metadata.length === 0 ||
+      metadata.length !== files.length ||
+      metadata.length > 20 ||
+      metadata.some(
+        (document) =>
+          !document.categoryId.trim() ||
+          document.categoryId.length > 100 ||
+          !document.name.trim() ||
+          document.name.length > 200,
+      )
+    ) {
+      throw new LicenseInputError("Uploaded document metadata is invalid");
+    }
+
+    const license = await this.repository.addRequiredDocuments(
+      licenseId,
+      ownerId,
+      files.map((file, index) => ({
+        categoryId: metadata[index].categoryId,
+        name: metadata[index].name,
+        originalName: path.basename(file.originalname.replace(/\\/g, "/")),
+        mimeType: file.mimetype,
+        size: file.size,
+        storageKey: file.filename,
+      })),
+    );
+    if (!license) throw new LicenseNotFoundError();
+    return license;
+  }
+
+  async recordInspection(
+    licenseId: string,
+    analystId: string,
+    input: unknown,
+  ) {
+    const data = validateInspection(input);
+    const inspection = await this.repository.recordInspection(
+      licenseId,
+      analystId,
+      data,
+    );
+    if (!inspection) throw new LicenseNotFoundError();
+    return inspection;
+  }
+
   async findDocumentMine(
     licenseId: string,
     documentId: string,
@@ -219,7 +297,11 @@ export class LicenseService {
     return document;
   }
 
-  async assignAnalyst(licenseId: string, analystId: unknown) {
+  async assignAnalyst(
+    licenseId: string,
+    analystId: unknown,
+    coordinatorId: string,
+  ) {
     if (typeof analystId !== "string" || !analystId.trim()) {
       throw new LicenseInputError("A valid analyst ID is required");
     }
@@ -232,6 +314,7 @@ export class LicenseService {
     const license = await this.repository.assignAnalystToQueuedLicense(
       licenseId,
       analyst.id,
+      coordinatorId,
     );
     if (!license) throw new LicenseConflictError();
 

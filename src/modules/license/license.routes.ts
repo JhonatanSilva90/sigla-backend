@@ -33,6 +33,12 @@ routes.get(
   ...technicalResponsibleOnly,
   controller.findMineById.bind(controller),
 );
+routes.post(
+  "/mine/:id/required-documents",
+  ...technicalResponsibleOnly,
+  licenseDocumentsUpload,
+  controller.addRequiredDocuments.bind(controller),
+);
 routes.get(
   "/mine/:id/documents/:documentId",
   ...technicalResponsibleOnly,
@@ -72,6 +78,11 @@ routes.post(
   "/assigned/:id/opinions",
   ...analystOnly,
   controller.createTechnicalOpinion.bind(controller),
+);
+routes.post(
+  "/assigned/:id/inspections",
+  ...analystOnly,
+  controller.recordInspection.bind(controller),
 );
 routes.get(
   "/assigned/:id/documents/:documentId",

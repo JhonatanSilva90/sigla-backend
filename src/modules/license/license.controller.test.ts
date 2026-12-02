@@ -15,6 +15,8 @@ const { service } = vi.hoisted(() => ({
     findAssignedDocument: vi.fn(),
     assignAnalyst: vi.fn(),
     createTechnicalOpinion: vi.fn(),
+    addRequiredDocuments: vi.fn(),
+    recordInspection: vi.fn(),
   },
 }));
 
@@ -61,6 +63,7 @@ const licenseRecord = {
   assignedAnalyst: null,
   technicalOpinions: [],
   tramitations: [],
+  inspections: [],
 };
 
 function createRequest(overrides: Record<string, unknown> = {}) {
@@ -121,6 +124,18 @@ describe("LicenseController", () => {
       assignedAnalystId: "analyst-1",
       assignedAnalyst: { id: "analyst-1", name: "Analista" },
       status: "EM_ANDAMENTO",
+    });
+    service.addRequiredDocuments.mockResolvedValue(licenseRecord);
+    service.recordInspection.mockResolvedValue({
+      id: "inspection-1",
+      licenseId: "license-uuid",
+      analystId: "analyst-1",
+      technicalOpinionId: "opinion-1",
+      inspectionDate: new Date("2026-12-10T00:00:00.000Z"),
+      approved: false,
+      observations: "Ajustar acesso.",
+      createdAt: new Date("2026-12-10T12:00:00.000Z"),
+      analyst: { id: "analyst-1", name: "Analista" },
     });
     controller = new LicenseController();
   });
@@ -198,6 +213,34 @@ describe("LicenseController", () => {
     expect(response.payload).toEqual({
       error: "Protocol metadata must be valid JSON",
     });
+  });
+
+  it("adds complementary documents using the authenticated protocol owner", async () => {
+    const response = createResponse();
+
+    await controller.addRequiredDocuments(
+      createRequest({
+        user: { id: "owner-1", role: "TECHNICAL_RESPONSIBLE" },
+        params: { id: "license-uuid" },
+        body: {
+          metadata: JSON.stringify({
+            documents: [
+              { categoryId: "COMPLEMENTACAO", name: "Complemento" },
+            ],
+          }),
+        },
+        files: [],
+      }),
+      response,
+    );
+
+    expect(service.addRequiredDocuments).toHaveBeenCalledWith(
+      "license-uuid",
+      "owner-1",
+      [{ categoryId: "COMPLEMENTACAO", name: "Complemento" }],
+      [],
+    );
+    expect(response.statusCode).toBe(200);
   });
 
   it("lists protocols for the authenticated user", async () => {
@@ -336,6 +379,7 @@ describe("LicenseController", () => {
     expect(service.assignAnalyst).toHaveBeenCalledWith(
       "license-uuid",
       "analyst-1",
+      "coordinator-1",
     );
     expect(response.statusCode).toBe(200);
     expect(response.payload).toMatchObject({
@@ -398,6 +442,39 @@ describe("LicenseController", () => {
       analystId: "analyst-1",
       technicalResponsibleId: "owner-1",
       opinionDate: "2026-12-10",
+    });
+  });
+
+  it("records an inspection using the authenticated analyst", async () => {
+    const response = createResponse();
+
+    await controller.recordInspection(
+      createRequest({
+        user: { id: "analyst-1", role: "ANALYST" },
+        params: { id: "license-uuid" },
+        body: {
+          inspectionDate: "2026-12-10",
+          approved: false,
+          observations: "Ajustar acesso.",
+        },
+      }),
+      response,
+    );
+
+    expect(service.recordInspection).toHaveBeenCalledWith(
+      "license-uuid",
+      "analyst-1",
+      {
+        inspectionDate: "2026-12-10",
+        approved: false,
+        observations: "Ajustar acesso.",
+      },
+    );
+    expect(response.statusCode).toBe(201);
+    expect(response.payload).toMatchObject({
+      analystId: "analyst-1",
+      approved: false,
+      technicalOpinionId: "opinion-1",
     });
   });
 

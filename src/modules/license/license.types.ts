@@ -21,3 +21,14 @@ export interface CreateTechnicalOpinionInput {
   justification: string;
   observations: string;
 }
+
+export interface RequiredDocumentMetadata {
+  categoryId: string;
+  name: string;
+}
+
+export interface CreateInspectionInput {
+  inspectionDate: string;
+  approved: boolean;
+  observations: string;
+}
