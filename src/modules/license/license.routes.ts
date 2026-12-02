@@ -45,9 +45,34 @@ routes.get(
   controller.downloadDocument.bind(controller),
 );
 routes.get(
+  "/mine/:id/issuance/document",
+  ...technicalResponsibleOnly,
+  controller.downloadIssuedLicense.bind(controller),
+);
+routes.get(
   "/queue",
   ...coordinatorOnly,
   controller.listQueue.bind(controller),
+);
+routes.get(
+  "/issuance-queue",
+  ...coordinatorOnly,
+  controller.listIssuanceQueue.bind(controller),
+);
+routes.get(
+  "/issuance-queue/:id",
+  ...coordinatorOnly,
+  controller.findReadyForIssuanceById.bind(controller),
+);
+routes.post(
+  "/issuance-queue/:id/issuance",
+  ...coordinatorOnly,
+  controller.issueLicense.bind(controller),
+);
+routes.get(
+  "/issuance-queue/:id/documents/:documentId",
+  ...coordinatorOnly,
+  controller.downloadIssuanceQueueDocument.bind(controller),
 );
 routes.get(
   "/queue/:id",

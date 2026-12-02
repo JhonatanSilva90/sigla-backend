@@ -17,6 +17,11 @@ const { service } = vi.hoisted(() => ({
     createTechnicalOpinion: vi.fn(),
     addRequiredDocuments: vi.fn(),
     recordInspection: vi.fn(),
+    listIssuanceQueue: vi.fn(),
+    findReadyForIssuanceById: vi.fn(),
+    issueLicense: vi.fn(),
+    findIssuedLicenseForOwner: vi.fn(),
+    findIssuanceQueueDocument: vi.fn(),
   },
 }));
 
@@ -64,6 +69,7 @@ const licenseRecord = {
   technicalOpinions: [],
   tramitations: [],
   inspections: [],
+  issuance: null,
 };
 
 function createRequest(overrides: Record<string, unknown> = {}) {
@@ -136,6 +142,19 @@ describe("LicenseController", () => {
       observations: "Ajustar acesso.",
       createdAt: new Date("2026-12-10T12:00:00.000Z"),
       analyst: { id: "analyst-1", name: "Analista" },
+    });
+    service.listIssuanceQueue.mockResolvedValue([]);
+    service.findReadyForIssuanceById.mockResolvedValue(licenseRecord);
+    service.issueLicense.mockResolvedValue({
+      ...licenseRecord,
+      status: "LICENCIADA",
+      issuance: {
+        numeroControle: "SIGLA-LIC-2026-ABCDEF012345",
+        dataEmissao: new Date("2026-12-10T00:00:00.000Z"),
+        validade: new Date("2028-12-10T00:00:00.000Z"),
+        fileName: "licenca.pdf",
+        issuedBy: { name: "Coordenador" },
+      },
     });
     controller = new LicenseController();
   });
@@ -275,6 +294,47 @@ describe("LicenseController", () => {
     ]);
     expect(response.payload).not.toHaveProperty("[0].protocolOwnerEmail");
     expect(response.payload).not.toHaveProperty("[0].protocolOwnerCpf");
+  });
+
+  it("lists processes waiting for license issuance", async () => {
+    const response = createResponse();
+
+    await controller.listIssuanceQueue(
+      createRequest({ user: { id: "coordinator-1", role: "COORDINATOR" } }),
+      response,
+    );
+
+    expect(service.listIssuanceQueue).toHaveBeenCalledOnce();
+    expect(response.statusCode).toBe(200);
+  });
+
+  it("issues the license under the authenticated coordinator and returns its metadata", async () => {
+    const response = createResponse();
+
+    await controller.issueLicense(
+      createRequest({
+        user: { id: "coordinator-1", role: "COORDINATOR" },
+        params: { id: "license-uuid" },
+        body: { dataEmissao: "2026-12-10", validade: "2028-12-10" },
+      }),
+      response,
+    );
+
+    expect(service.issueLicense).toHaveBeenCalledWith(
+      "license-uuid",
+      "coordinator-1",
+      { dataEmissao: "2026-12-10", validade: "2028-12-10" },
+    );
+    expect(response.statusCode).toBe(201);
+    expect(response.payload).toMatchObject({
+      status: "LICENCIADA",
+      licencaEmitida: {
+        numeroControle: "SIGLA-LIC-2026-ABCDEF012345",
+        dataEmissao: "2026-12-10",
+        validade: "2028-12-10",
+        emitidaPor: "Coordenador",
+      },
+    });
   });
 
   it("lists assigned protocols using the authenticated analyst ID", async () => {

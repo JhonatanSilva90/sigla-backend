@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import type { Express } from "express";
 import { OpinionConclusion } from "@prisma/client";
 import path from "node:path";
@@ -7,11 +8,15 @@ import {
   LicenseInputError,
   LicenseNotFoundError,
 } from "./license.errors";
+import { generateLicensePdf } from "./license.pdf";
 import { LicenseRepository } from "./license.repository";
+import { licenseUploadDirectory } from "./license.upload";
 import type {
   CreateInspectionInput,
+  CreateLicenseIssuanceInput,
   CreateProtocolMetadata,
   CreateTechnicalOpinionInput,
+  LicenseIssuanceFile,
   RequiredDocumentMetadata,
 } from "./license.types";
 
@@ -66,7 +71,6 @@ function validateInspection(value: unknown): CreateInspectionInput {
   if (!isRecord(value)) {
     throw new LicenseInputError("Inspection data is invalid");
   }
-
   const { inspectionDate, approved } = value;
   const observations = value.observations ?? "";
   if (
@@ -84,6 +88,27 @@ function validateInspection(value: unknown): CreateInspectionInput {
     approved,
     observations: observations.trim(),
   };
+}
+
+function validateLicenseIssuance(value: unknown): CreateLicenseIssuanceInput {
+  if (!isRecord(value)) {
+    throw new LicenseInputError("License issuance data is invalid");
+  }
+
+  const { dataEmissao, validade } = value;
+  if (
+    typeof dataEmissao !== "string" ||
+    !isValidDate(dataEmissao) ||
+    typeof validade !== "string" ||
+    !isValidDate(validade) ||
+    validade <= dataEmissao
+  ) {
+    throw new LicenseInputError(
+      "A valid expiration date after the issue date is required",
+    );
+  }
+
+  return { dataEmissao, validade };
 }
 
 function validateProtocol(
@@ -168,6 +193,10 @@ export class LicenseService {
     return this.repository.findQueue();
   }
 
+  async listIssuanceQueue() {
+    return this.repository.findIssuanceQueue();
+  }
+
   async listAssigned(analystId: string) {
     return this.repository.findAllAssignedToAnalyst(analystId);
   }
@@ -181,6 +210,14 @@ export class LicenseService {
   async findQueuedById(id: string) {
     const license = await this.repository.findQueuedById(id);
     if (!license) throw new LicenseNotFoundError();
+    return license;
+  }
+
+  async findReadyForIssuanceById(id: string) {
+    const license = await this.repository.findReadyForIssuanceById(id);
+    if (!license) {
+      throw new LicenseNotFoundError();
+    }
     return license;
   }
 
@@ -260,6 +297,74 @@ export class LicenseService {
     return inspection;
   }
 
+  async issueLicense(licenseId: string, issuedById: string, input: unknown) {
+    const issuance = validateLicenseIssuance(input);
+    const license = await this.repository.findReadyForIssuanceById(licenseId);
+    if (!license) {
+      throw new LicenseConflictError("License is not ready for issuance");
+    }
+
+    const numeroControle = `SIGLA-LIC-${issuance.dataEmissao.slice(0, 4)}-${randomUUID()
+      .replace(/-/g, "")
+      .slice(0, 12)
+      .toUpperCase()}`;
+    const storageKey = `${randomUUID()}.pdf`;
+    const fileName = `licenca-${numeroControle}.pdf`;
+    const filePath = path.join(licenseUploadDirectory, storageKey);
+    const file = await generateLicensePdf({
+      numeroControle,
+      processo: license.processo,
+      empreendimento: license.empreendimento,
+      tipoLicenca: license.tipoLicenca,
+      responsavelTecnico: license.protocolOwner.name,
+      dataEmissao: issuance.dataEmissao,
+      validade: issuance.validade,
+    });
+
+    await mkdir(licenseUploadDirectory, { recursive: true });
+
+    const record: LicenseIssuanceFile = {
+      issuedById,
+      numeroControle,
+      dataEmissao: issuance.dataEmissao,
+      validade: issuance.validade,
+      storageKey,
+      fileName,
+      fileSize: file.byteLength,
+    };
+
+    try {
+      await writeFile(filePath, file, { flag: "wx" });
+      const updatedLicense = await this.repository.issueLicense(
+        licenseId,
+        record,
+      );
+      if (!updatedLicense) {
+        throw new LicenseConflictError("License is no longer ready for issuance");
+      }
+      return updatedLicense;
+    } catch (error) {
+      try {
+        await unlink(filePath);
+      } catch (cleanupError) {
+        if (
+          !(cleanupError instanceof Error) ||
+          !("code" in cleanupError) ||
+          cleanupError.code !== "ENOENT"
+        ) {
+          console.error(
+            "Failed to remove generated license after issuance error",
+            { error, cleanupError },
+          );
+          throw new Error(
+            "Unable to save the license issuance and clean up its generated file",
+          );
+        }
+      }
+      throw error;
+    }
+  }
+
   async findDocumentMine(
     licenseId: string,
     documentId: string,
@@ -283,6 +388,15 @@ export class LicenseService {
     return document;
   }
 
+  async findIssuanceQueueDocument(licenseId: string, documentId: string) {
+    const document = await this.repository.findIssuanceQueueDocumentById(
+      licenseId,
+      documentId,
+    );
+    if (!document) throw new LicenseNotFoundError();
+    return document;
+  }
+
   async findAssignedDocument(
     licenseId: string,
     documentId: string,
@@ -295,6 +409,15 @@ export class LicenseService {
     );
     if (!document) throw new LicenseNotFoundError();
     return document;
+  }
+
+  async findIssuedLicenseForOwner(licenseId: string, ownerId: string) {
+    const issuance = await this.repository.findIssuedLicenseByIdAndOwner(
+      licenseId,
+      ownerId,
+    );
+    if (!issuance) throw new LicenseNotFoundError();
+    return issuance;
   }
 
   async assignAnalyst(

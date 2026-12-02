@@ -11,6 +11,7 @@ const { prismaMock, transactionMock } = vi.hoisted(() => ({
     licenseTramitation: { create: vi.fn() },
     licenseDocument: { createMany: vi.fn() },
     licenseInspection: { findUnique: vi.fn(), create: vi.fn() },
+    licenseIssuance: { create: vi.fn() },
   },
   prismaMock: {
     license: {
@@ -23,6 +24,7 @@ const { prismaMock, transactionMock } = vi.hoisted(() => ({
     licenseDocument: {
       findFirst: vi.fn(),
     },
+    licenseIssuance: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -43,6 +45,7 @@ describe("LicenseRepository coordinator queue", () => {
     prismaMock.license.findUnique.mockResolvedValue(null);
     prismaMock.user.findFirst.mockResolvedValue(null);
     prismaMock.licenseDocument.findFirst.mockResolvedValue(null);
+    prismaMock.licenseIssuance.findFirst.mockResolvedValue(null);
     transactionMock.license.findFirst.mockResolvedValue({
       id: "license-1",
       technicalOpinions: [{ id: "opinion-1", conclusion: "FAVORABLE" }],
@@ -67,6 +70,9 @@ describe("LicenseRepository coordinator queue", () => {
       observations: "",
       createdAt: new Date("2026-12-10T12:00:00.000Z"),
       analyst: { id: "analyst-1", name: "Analista" },
+    });
+    transactionMock.licenseIssuance.create.mockResolvedValue({
+      id: "issuance-1",
     });
     prismaMock.$transaction.mockImplementation(
       (callback: (transaction: typeof transactionMock) => unknown) =>
@@ -102,6 +108,25 @@ describe("LicenseRepository coordinator queue", () => {
           licenseId: "license-1",
           license: { status: LicenseStatus.PROTOCOLADO },
         },
+      }),
+    );
+  });
+
+  it("only lists licenses with an approved inspection awaiting issuance", async () => {
+    await repository.findIssuanceQueue();
+    await repository.findReadyForIssuanceById("license-1");
+
+    const issuanceFilter = {
+      status: LicenseStatus.VISTORIA,
+      issuance: null,
+      inspections: { some: { approved: true } },
+    };
+    expect(prismaMock.license.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: issuanceFilter }),
+    );
+    expect(prismaMock.license.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "license-1", ...issuanceFilter },
       }),
     );
   });
@@ -188,6 +213,57 @@ describe("LicenseRepository coordinator queue", () => {
     ).resolves.toBeNull();
 
     expect(transactionMock.license.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("persists an issuance and status transition atomically", async () => {
+    transactionMock.license.updateMany.mockResolvedValue({ count: 1 });
+    const issuance = {
+      issuedById: "coordinator-1",
+      numeroControle: "SIGLA-LIC-2026-ABCDEF012345",
+      dataEmissao: "2026-12-10",
+      validade: "2028-12-10",
+      storageKey: "license.pdf",
+      fileName: "licenca.pdf",
+      fileSize: 1024,
+    };
+
+    await repository.issueLicense("license-1", issuance);
+
+    expect(transactionMock.license.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "license-1",
+        status: LicenseStatus.VISTORIA,
+        issuance: null,
+        inspections: { some: { approved: true } },
+      },
+      data: { status: LicenseStatus.LICENCIADA },
+    });
+    expect(transactionMock.licenseIssuance.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        licenseId: "license-1",
+        issuedById: "coordinator-1",
+        numeroControle: issuance.numeroControle,
+        storageKey: "license.pdf",
+      }),
+    });
+    expect(transactionMock.licenseTramitation.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actorId: "coordinator-1",
+        statusAnterior: LicenseStatus.VISTORIA,
+        statusNovo: LicenseStatus.LICENCIADA,
+      }),
+    });
+  });
+
+  it("limits issued-license downloads to the protocol owner", async () => {
+    await repository.findIssuedLicenseByIdAndOwner("license-1", "owner-1");
+
+    expect(prismaMock.licenseIssuance.findFirst).toHaveBeenCalledWith({
+      where: {
+        licenseId: "license-1",
+        license: { protocolOwnerId: "owner-1" },
+      },
+    });
   });
 
   it("creates an opinion and its tramitation only for the assigned analyst", async () => {

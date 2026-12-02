@@ -32,3 +32,18 @@ export interface CreateInspectionInput {
   approved: boolean;
   observations: string;
 }
+
+export interface CreateLicenseIssuanceInput {
+  dataEmissao: string;
+  validade: string;
+}
+
+export interface LicenseIssuanceFile {
+  issuedById: string;
+  numeroControle: string;
+  dataEmissao: string;
+  validade: string;
+  storageKey: string;
+  fileName: string;
+  fileSize: number;
+}

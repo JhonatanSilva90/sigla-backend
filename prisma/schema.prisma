@@ -25,6 +25,7 @@ model User {
   technicalOpinions    TechnicalOpinion[]
   authoredTramitations LicenseTramitation[] @relation("TramitationActor")
   inspections          LicenseInspection[]
+  issuedLicenses       LicenseIssuance[]    @relation("LicenseIssuer")
 }
 
 model License {
@@ -46,6 +47,7 @@ model License {
   technicalOpinions TechnicalOpinion[]
   tramitations      LicenseTramitation[]
   inspections       LicenseInspection[]
+  issuance          LicenseIssuance?
 
   @@index([protocolOwnerId, createdAt])
   @@index([assignedAnalystId])
@@ -117,6 +119,23 @@ model LicenseInspection {
   @@unique([technicalOpinionId])
   @@index([licenseId, createdAt])
   @@index([analystId, createdAt])
+}
+
+model LicenseIssuance {
+  id             String   @id @default(uuid())
+  licenseId      String   @unique
+  issuedById     String
+  numeroControle String   @unique
+  dataEmissao    DateTime @db.Date
+  validade       DateTime @db.Date
+  storageKey     String   @unique
+  fileName       String
+  fileSize       Int
+  createdAt      DateTime @default(now())
+  license        License  @relation(fields: [licenseId], references: [id], onDelete: Restrict)
+  issuedBy       User     @relation("LicenseIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+
+  @@index([issuedById, createdAt])
 }
 
 enum UserRole {

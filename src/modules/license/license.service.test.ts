@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { Express } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { repository } = vi.hoisted(() => ({
+const { repository, storage } = vi.hoisted(() => ({
   repository: {
     createProtocol: vi.fn(),
     findAllByOwner: vi.fn(),
@@ -19,6 +19,16 @@ const { repository } = vi.hoisted(() => ({
     createTechnicalOpinion: vi.fn(),
     addRequiredDocuments: vi.fn(),
     recordInspection: vi.fn(),
+    findIssuanceQueue: vi.fn(),
+    findReadyForIssuanceById: vi.fn(),
+    issueLicense: vi.fn(),
+    findIssuedLicenseByIdAndOwner: vi.fn(),
+  },
+  storage: {
+    mkdir: vi.fn(),
+    writeFile: vi.fn(),
+    unlink: vi.fn(),
+    generateLicensePdf: vi.fn(),
   },
 }));
 
@@ -28,6 +38,16 @@ vi.mock("./license.repository", () => ({
       Object.assign(this, repository);
     }
   },
+}));
+
+vi.mock("node:fs/promises", () => ({
+  mkdir: storage.mkdir,
+  writeFile: storage.writeFile,
+  unlink: storage.unlink,
+}));
+
+vi.mock("./license.pdf", () => ({
+  generateLicensePdf: storage.generateLicensePdf,
 }));
 
 import { LicenseInputError, LicenseNotFoundError } from "./license.errors";
@@ -89,6 +109,22 @@ describe("LicenseService", () => {
     repository.createTechnicalOpinion.mockResolvedValue({ id: "opinion-1" });
     repository.addRequiredDocuments.mockResolvedValue({ id: "license-1" });
     repository.recordInspection.mockResolvedValue({ id: "inspection-1" });
+    repository.findIssuanceQueue.mockResolvedValue([]);
+    repository.findReadyForIssuanceById.mockResolvedValue({
+      id: "license-1",
+      processo: "SIGLA-2026-AB12CD34",
+      empreendimento: "Atividade de teste",
+      tipoLicenca: "Licença Prévia",
+      protocolOwner: { name: "Ana Teipal" },
+    });
+    repository.issueLicense.mockResolvedValue({
+      id: "license-1",
+      status: "LICENCIADA",
+    });
+    repository.findIssuedLicenseByIdAndOwner.mockResolvedValue({
+      id: "issuance-1",
+    });
+    storage.generateLicensePdf.mockResolvedValue(Buffer.from("%PDF test"));
     service = new LicenseService();
   });
 
@@ -169,6 +205,76 @@ describe("LicenseService", () => {
     await expect(
       service.findQueuedDocument("license-1", "document-1"),
     ).rejects.toBeInstanceOf(LicenseNotFoundError);
+  });
+
+  it("lists and resolves only licenses ready for issuance", async () => {
+    await service.listIssuanceQueue();
+    expect(repository.findIssuanceQueue).toHaveBeenCalledOnce();
+
+    await service.findReadyForIssuanceById("license-1");
+    repository.findReadyForIssuanceById.mockResolvedValue(null);
+    await expect(
+      service.findReadyForIssuanceById("license-1"),
+    ).rejects.toBeInstanceOf(LicenseNotFoundError);
+  });
+
+  it("generates and persists a license PDF with coordinator-selected validity", async () => {
+    const issued = await service.issueLicense("license-1", "coordinator-1", {
+      dataEmissao: "2026-12-10",
+      validade: "2028-12-10",
+    });
+
+    expect(storage.generateLicensePdf).toHaveBeenCalledWith(
+      expect.objectContaining({
+        processo: "SIGLA-2026-AB12CD34",
+        empreendimento: "Atividade de teste",
+        tipoLicenca: "Licença Prévia",
+        responsavelTecnico: "Ana Teipal",
+        dataEmissao: "2026-12-10",
+        validade: "2028-12-10",
+      }),
+    );
+    expect(storage.writeFile).toHaveBeenCalledWith(
+      expect.stringMatching(/\.pdf$/),
+      Buffer.from("%PDF test"),
+      { flag: "wx" },
+    );
+    expect(repository.issueLicense).toHaveBeenCalledWith(
+      "license-1",
+      expect.objectContaining({
+        issuedById: "coordinator-1",
+        numeroControle: expect.stringMatching(/^SIGLA-LIC-2026-[A-F0-9]{12}$/),
+        dataEmissao: "2026-12-10",
+        validade: "2028-12-10",
+        fileSize: Buffer.byteLength("%PDF test"),
+      }),
+    );
+    expect(issued.status).toBe("LICENCIADA");
+  });
+
+  it("rejects invalid validity dates before generating or persisting a PDF", async () => {
+    await expect(
+      service.issueLicense("license-1", "coordinator-1", {
+        dataEmissao: "2026-12-10",
+        validade: "2026-12-10",
+      }),
+    ).rejects.toBeInstanceOf(LicenseInputError);
+
+    expect(storage.generateLicensePdf).not.toHaveBeenCalled();
+    expect(repository.issueLicense).not.toHaveBeenCalled();
+  });
+
+  it("removes the generated PDF when the process is no longer ready for issuance", async () => {
+    repository.issueLicense.mockResolvedValue(null);
+
+    await expect(
+      service.issueLicense("license-1", "coordinator-1", {
+        dataEmissao: "2026-12-10",
+        validade: "2028-12-10",
+      }),
+    ).rejects.toThrow("License is no longer ready for issuance");
+
+    expect(storage.unlink).toHaveBeenCalledOnce();
   });
 
   it("assigns an active analyst and rejects invalid analysts or protocols outside the queue", async () => {

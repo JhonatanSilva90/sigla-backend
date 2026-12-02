@@ -131,6 +131,15 @@ function toProtocolDto(
       observations: inspection.observations,
       createdAt: inspection.createdAt.toISOString(),
     })),
+    licencaEmitida: license.issuance
+      ? {
+          numeroControle: license.issuance.numeroControle,
+          dataEmissao: license.issuance.dataEmissao.toISOString().slice(0, 10),
+          validade: license.issuance.validade.toISOString().slice(0, 10),
+          nomeArquivo: license.issuance.fileName,
+          emitidaPor: license.issuance.issuedBy.name,
+        }
+      : null,
   };
 }
 
@@ -257,6 +266,19 @@ export class LicenseController {
     }
   }
 
+  async listIssuanceQueue(req: Request, res: Response) {
+    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenses = await this.service.listIssuanceQueue();
+      return res
+        .status(200)
+        .json(licenses.map((license) => toProtocolDto(license, false)));
+    } catch (error) {
+      return respondError(res, error, "list licenses awaiting issuance");
+    }
+  }
+
   async listAssigned(req: Request, res: Response) {
     const analystId = req.user?.id;
     if (!analystId) return res.status(401).json({ error: "User not authenticated" });
@@ -330,6 +352,39 @@ export class LicenseController {
       return res.status(200).json(toProtocolDto(license, false));
     } catch (error) {
       return respondError(res, error, "find queued protocol");
+    }
+  }
+
+  async findReadyForIssuanceById(req: Request, res: Response) {
+    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.findReadyForIssuanceById(licenseId);
+      return res.status(200).json(toProtocolDto(license, false));
+    } catch (error) {
+      return respondError(res, error, "find license awaiting issuance");
+    }
+  }
+
+  async issueLicense(req: Request, res: Response) {
+    const coordinatorId = req.user?.id;
+    if (!coordinatorId) return res.status(401).json({ error: "User not authenticated" });
+
+    try {
+      const licenseId = Array.isArray(req.params.id)
+        ? req.params.id[0]
+        : req.params.id;
+      const license = await this.service.issueLicense(
+        licenseId,
+        coordinatorId,
+        req.body,
+      );
+      return res.status(201).json(toProtocolDto(license, false));
+    } catch (error) {
+      return respondError(res, error, "issue a license");
     }
   }
 
@@ -451,6 +506,27 @@ export class LicenseController {
     );
   }
 
+  async downloadIssuanceQueueDocument(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) {
+    if (!req.user?.id) return res.status(401).json({ error: "User not authenticated" });
+
+    const licenseId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const documentId = Array.isArray(req.params.documentId)
+      ? req.params.documentId[0]
+      : req.params.documentId;
+    return this.downloadFile(
+      res,
+      next,
+      () =>
+        this.service.findIssuanceQueueDocument(licenseId, documentId),
+    );
+  }
+
   async downloadAssignedDocument(
     req: Request,
     res: Response,
@@ -471,6 +547,50 @@ export class LicenseController {
       () =>
         this.service.findAssignedDocument(licenseId, documentId, analystId),
     );
+  }
+
+  async downloadIssuedLicense(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) {
+    const ownerId = req.user?.id;
+    if (!ownerId) return res.status(401).json({ error: "User not authenticated" });
+
+    const licenseId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    try {
+      const issuance = await this.service.findIssuedLicenseForOwner(
+        licenseId,
+        ownerId,
+      );
+      const filePath = path.resolve(licenseUploadDirectory, issuance.storageKey);
+      const directoryPrefix = `${licenseUploadDirectory}${path.sep}`;
+      if (!filePath.startsWith(directoryPrefix)) {
+        return res.status(404).json({ error: "License not found" });
+      }
+      await access(filePath);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", "application/pdf");
+      return res.download(filePath, path.basename(issuance.fileName), (error) => {
+        if (!error) return;
+        if (!res.headersSent) {
+          res.status(500).json({ error: "Unable to download license" });
+          return;
+        }
+        next(error);
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return res.status(404).json({ error: "License document not found" });
+      }
+      return respondError(res, error, "download issued license");
+    }
   }
 
   private async downloadFile(

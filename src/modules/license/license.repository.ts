@@ -7,6 +7,7 @@ import {
 import { prisma } from "../../config/prisma";
 import type {
   CreateInspectionInput,
+  LicenseIssuanceFile,
   CreateProtocolMetadata,
   CreateTechnicalOpinionInput,
 } from "./license.types";
@@ -47,6 +48,13 @@ const licenseRelations = {
     orderBy: { createdAt: "desc" },
     include: {
       analyst: {
+        select: { id: true, name: true },
+      },
+    },
+  },
+  issuance: {
+    include: {
+      issuedBy: {
         select: { id: true, name: true },
       },
     },
@@ -124,6 +132,18 @@ export class LicenseRepository {
     });
   }
 
+  async findIssuanceQueue(): Promise<LicenseRecord[]> {
+    return prisma.license.findMany({
+      where: {
+        status: LicenseStatus.VISTORIA,
+        issuance: null,
+        inspections: { some: { approved: true } },
+      },
+      include: licenseRelations,
+      orderBy: { updatedAt: "desc" },
+    });
+  }
+
   async findAllAssignedToAnalyst(
     analystId: string,
   ): Promise<LicenseRecord[]> {
@@ -195,6 +215,18 @@ export class LicenseRepository {
   async findQueuedById(id: string): Promise<LicenseRecord | null> {
     return prisma.license.findFirst({
       where: { id, status: LicenseStatus.PROTOCOLADO },
+      include: licenseRelations,
+    });
+  }
+
+  async findReadyForIssuanceById(id: string): Promise<LicenseRecord | null> {
+    return prisma.license.findFirst({
+      where: {
+        id,
+        status: LicenseStatus.VISTORIA,
+        issuance: null,
+        inspections: { some: { approved: true } },
+      },
       include: licenseRelations,
     });
   }
@@ -385,6 +417,65 @@ export class LicenseRepository {
     });
   }
 
+  async issueLicense(
+    licenseId: string,
+    issuance: LicenseIssuanceFile,
+  ): Promise<LicenseRecord | null> {
+    return prisma.$transaction(async (transaction) => {
+      const update = await transaction.license.updateMany({
+        where: {
+          id: licenseId,
+          status: LicenseStatus.VISTORIA,
+          issuance: null,
+          inspections: { some: { approved: true } },
+        },
+        data: { status: LicenseStatus.LICENCIADA },
+      });
+      if (update.count === 0) return null;
+
+      await transaction.licenseIssuance.create({
+        data: {
+          licenseId,
+          issuedById: issuance.issuedById,
+          numeroControle: issuance.numeroControle,
+          dataEmissao: new Date(`${issuance.dataEmissao}T00:00:00.000Z`),
+          validade: new Date(`${issuance.validade}T00:00:00.000Z`),
+          storageKey: issuance.storageKey,
+          fileName: issuance.fileName,
+          fileSize: issuance.fileSize,
+        },
+      });
+      await transaction.licenseTramitation.create({
+        data: {
+          licenseId,
+          actorId: issuance.issuedById,
+          data: new Date(`${issuance.dataEmissao}T00:00:00.000Z`),
+          descricao: `Licença ${issuance.numeroControle} emitida; validade até ${issuance.validade}.`,
+          orgao: "Coordenação",
+          statusAnterior: LicenseStatus.VISTORIA,
+          statusNovo: LicenseStatus.LICENCIADA,
+        },
+      });
+
+      return transaction.license.findUnique({
+        where: { id: licenseId },
+        include: licenseRelations,
+      });
+    });
+  }
+
+  async findIssuedLicenseByIdAndOwner(
+    licenseId: string,
+    ownerId: string,
+  ) {
+    return prisma.licenseIssuance.findFirst({
+      where: {
+        licenseId,
+        license: { protocolOwnerId: ownerId },
+      },
+    });
+  }
+
   async findDocumentByIdAndOwner(
     licenseId: string,
     documentId: string,
@@ -408,6 +499,23 @@ export class LicenseRepository {
         id: documentId,
         licenseId,
         license: { status: LicenseStatus.PROTOCOLADO },
+      },
+    });
+  }
+
+  async findIssuanceQueueDocumentById(
+    licenseId: string,
+    documentId: string,
+  ): Promise<LicenseDocument | null> {
+    return prisma.licenseDocument.findFirst({
+      where: {
+        id: documentId,
+        licenseId,
+        license: {
+          status: LicenseStatus.VISTORIA,
+          issuance: null,
+          inspections: { some: { approved: true } },
+        },
       },
     });
   }

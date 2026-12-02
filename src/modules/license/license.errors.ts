@@ -13,8 +13,8 @@ export class LicenseNotFoundError extends Error {
 }
 
 export class LicenseConflictError extends Error {
-  constructor() {
-    super("Protocol is no longer awaiting triage");
+  constructor(message = "Protocol is no longer awaiting triage") {
+    super(message);
     this.name = "LicenseConflictError";
   }
 }

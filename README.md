@@ -214,10 +214,15 @@ As rotas abaixo exigem `Authorization: Bearer <token>`. O backend define o propr
 | GET | `/licenses/mine/:id` | Consultar um protocolo próprio (`TECHNICAL_RESPONSIBLE`) |
 | POST | `/licenses/mine/:id/required-documents` | Enviar documentos complementares após notificação (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/mine/:id/documents/:documentId` | Baixar um anexo próprio (`TECHNICAL_RESPONSIBLE`) |
+| GET | `/licenses/mine/:id/issuance/document` | Baixar a licença emitida do próprio protocolo (`TECHNICAL_RESPONSIBLE`) |
 | GET | `/licenses/queue` | Listar protocolos aguardando triagem (`COORDINATOR`) |
 | GET | `/licenses/queue/:id` | Consultar protocolo disponível na fila (`COORDINATOR`) |
 | PATCH | `/licenses/queue/:id/assignment` | Atribuir analista ativo e iniciar análise (`COORDINATOR`) |
 | GET | `/licenses/queue/:id/documents/:documentId` | Baixar anexo de protocolo disponível na fila (`COORDINATOR`) |
+| GET | `/licenses/issuance-queue` | Listar processos com vistoria aprovada aguardando emissão (`COORDINATOR`) |
+| GET | `/licenses/issuance-queue/:id` | Consultar processo disponível para emissão (`COORDINATOR`) |
+| POST | `/licenses/issuance-queue/:id/issuance` | Gerar o PDF e emitir a licença (`COORDINATOR`) |
+| GET | `/licenses/issuance-queue/:id/documents/:documentId` | Baixar anexo de processo aguardando emissão (`COORDINATOR`) |
 | GET | `/licenses/assigned` | Listar protocolos atribuídos ao usuário autenticado (`ANALYST`) |
 | GET | `/licenses/assigned/:id` | Consultar protocolo atribuído ao usuário autenticado (`ANALYST`) |
 | POST | `/licenses/assigned/:id/opinions` | Registrar parecer técnico no protocolo atribuído (`ANALYST`) |
@@ -230,6 +235,7 @@ As rotas `/licenses/assigned` usam o ID do usuário autenticado pelo JWT e restr
 `POST /licenses/assigned/:id/opinions` recebe `requesterName`, `opinionDate` (`YYYY-MM-DD`), `conclusion` (`FAVORABLE`, `UNFAVORABLE` ou `CONDITIONAL`), `justification` e `observations`. A API deriva o analista do JWT, exige que o protocolo esteja atribuído a ele e em `EM_ANDAMENTO`, e grava o parecer, a tramitação e o próximo status na mesma transação: conclusão favorável segue para `VISTORIA`; condicionada ou desfavorável gera `NOTIFICACAO_PENDENCIAS`.
 `POST /licenses/mine/:id/required-documents` recebe `multipart/form-data` com `metadata.documents` e arquivos `documents`. Só o responsável técnico proprietário pode responder a um protocolo em `NOTIFICACAO_PENDENCIAS`; os anexos, a tramitação e o retorno a `EM_ANDAMENTO` são persistidos juntos.
 `POST /licenses/assigned/:id/inspections` recebe `inspectionDate` (`YYYY-MM-DD`), `approved` e `observations`. A vistoria aprovada fica registrada aguardando emissão da licença; a reprovada cria tramitação e move o processo para `NOTIFICACAO_PENDENCIAS`.
+`POST /licenses/issuance-queue/:id/issuance` recebe `dataEmissao` e `validade` (`YYYY-MM-DD`), com validade posterior à emissão. A API gera o número de controle e um PDF com os dados do protocolo, sem assinatura digital. Os metadados, a tramitação e a transição para `LICENCIADA` são persistidos em uma única transação. Só processos com vistoria aprovada podem ser emitidos; o arquivo fica no diretório privado `UPLOADS_DIR` e pode ser baixado pelo responsável técnico proprietário.
 
 `POST /licenses` usa `multipart/form-data`: o campo `metadata` contém um JSON com `activityId`, `activityName`, `licenseType`, `protocolDate` (`YYYY-MM-DD`), `description` e `documents` (metadados `categoryId`/`name` na mesma ordem dos arquivos). Cada anexo é enviado em um campo `documents`.
 
@@ -237,7 +243,7 @@ O número do processo é gerado pela API no formato `SIGLA-ANO-código`. São ac
 
 ## Banco de dados
 
-O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo, o responsável técnico e o analista atribuído; `LicenseDocument` guarda os metadados dos anexos; `TechnicalOpinion` e `LicenseTramitation` persistem pareceres e o histórico de tramitações.
+O schema está em `prisma/schema.prisma`. Além do modelo `User`, `License` guarda os dados iniciais do protocolo, o responsável técnico e o analista atribuído; `LicenseDocument` guarda os metadados dos anexos; `TechnicalOpinion` e `LicenseTramitation` persistem pareceres e o histórico de tramitações; `LicenseIssuance` registra os dados e o arquivo da licença emitida.
 
 Comandos úteis:
 
@@ -268,6 +274,7 @@ Já implementado:
 - Atribuição de analista ativo e transição para `EM_ANDAMENTO`
 - Fila do Analista limitada aos protocolos atribuídos ao usuário autenticado
 - Transições automáticas após parecer, envio de documentos complementares e resultado de vistoria
+- Emissão persistida da licença, com PDF gerado, validade e acesso restrito ao responsável técnico
 - Upload e download protegido de anexos em armazenamento local
 
 Ainda não implementado:
